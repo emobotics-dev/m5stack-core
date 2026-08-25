@@ -103,9 +103,40 @@ Everything below used to be retyped, or rewritten, per investigation:
   view. A board that dies mid-sentence never sends its closing newline, and
   those bytes are exactly the ones worth having.
 
-Two runs cannot fight over a board either: the harness takes a lockfile keyed to
-the board's stable id and, if another process holds it, **refuses and names the
-holder** rather than killing it.
+## The board lock
+
+Two runs cannot fight over a board: the harness `flock`s a file keyed to the
+board's stable id and, if another run holds it, **refuses and names the holder**
+rather than killing it. The refusal quotes what the holder recorded about itself
+— its checkout, its command line, when it started — because across containers
+its pid alone names nothing you can act on.
+
+Three properties, and each is the kernel's rather than this crate's:
+
+- **Released however a run dies.** The lock is the open descriptor, so `Drop`,
+  a panic, `SIGTERM` and `SIGKILL` all release it. There is no stale lockfile
+  to clean up and no takeover heuristic — the earlier pid-file version needed
+  one and got it wrong across containers, where PID namespaces disagree.
+- **Machine-wide, not per-checkout.** `--out` holds transcripts, which belong to
+  a checkout; the lock belongs to the machine. Pointing both at `work/hil` was
+  the defect: two checkouts driving one board never saw each other's claim, and
+  one flashed over the other's live run.
+- **Never delete a lockfile.** It is a name for the inode the lock lives on, so
+  removing it does not free the board — it lets the next run lock a *different*
+  inode, and then two runs both believe they own the board. The file staying
+  behind, empty and unlocked, is the correct resting state.
+
+The directory is `--lock-dir`, else `$M5STACK_HIL_LOCK_DIR`, else the first of
+`/worktrees` or `~/worktrees` that exists (in a clco container the former is the
+host's `~/worktrees`, shared with every other container on the machine — which
+is exactly the scope a board lock needs). Failing those it falls back to
+`/run/lock` or `/tmp` **and says so on stderr**, because a lock in a directory
+nobody else can see looks identical to one that works.
+
+The lock is the first layer, not the only one. It says who *should* have the
+board; `--read-identity` says what is actually on it. A stray `cat` or an
+`espflash` someone ran by hand takes no lock and so is invisible to it — that
+holder is caught by `serial`'s own `/proc` scan when the port is opened.
 
 ## Flash frequency, deliberately
 

@@ -34,7 +34,7 @@ use m5stack_core_hil::{
     config::Config,
     flash::{self, Ensured, FlashConfig},
     listen::{Listener, Outcome},
-    lock::BoardLock,
+    lock::{self, BoardLock},
     serial::DrainedSource,
 };
 
@@ -258,9 +258,18 @@ struct Cli {
     #[arg(long, value_name = "SUB")]
     banner: Option<String>,
 
-    /// Directory for transcripts and lockfiles
+    /// Directory for transcripts
     #[arg(long, value_name = "DIR", default_value = "work/hil")]
     out: PathBuf,
+
+    /// Directory for board lockfiles — must be visible to every session that
+    /// can reach the bench [env: `M5STACK_HIL_LOCK_DIR`]
+    ///
+    /// Deliberately not `--out`: a transcript belongs to a checkout, a lock
+    /// belongs to the machine, and pointing both at `work/hil` meant two
+    /// checkouts driving one board never saw each other's claim.
+    #[arg(long, value_name = "DIR")]
+    lock_dir: Option<PathBuf>,
 }
 
 /// The three things a command line cannot state on its own: which board, what
@@ -338,12 +347,17 @@ fn run(cli: &Cli) -> Result<(), String> {
 
     // Claim the board BEFORE opening anything. A refusal names the live holder
     // and exits; it never reclaims.
-    let lock = BoardLock::acquire(&cli.out.join("locks"), &target.board.id).map_err(|e| e.to_string())?;
-    if lock.took_over_stale() {
-        eprintln!("m5stack-hil: took over a stale lock — a previous run died without releasing");
+    let lock_dir = lock::resolve_dir(cli.lock_dir.clone());
+    // Loud on stderr rather than folded into the quiet path: a lock nobody else
+    // can see looks exactly like a working one, so the one thing that must not
+    // happen is this passing unnoticed.
+    if let Some(caveat) = &lock_dir.caveat {
+        eprintln!("m5stack-hil: WARNING — {caveat}");
     }
+    let lock = BoardLock::acquire(&lock_dir.path, &target.board.id).map_err(|e| e.to_string())?;
 
     let quiet = cli.read_identity;
+    note(quiet, &format!("m5stack-hil: holding {}", lock.path().display()));
     note(quiet, &format!("m5stack-hil: board {} -> {}", target.board.id, target.board.port));
 
     // ATTACH FIRST, RESET SECOND — the order is load-bearing.

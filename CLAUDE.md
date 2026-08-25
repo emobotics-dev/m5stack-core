@@ -86,6 +86,17 @@ tools/fire27-run.sh m5go 20               # the same, other board
 tools/hil.sh --board cores3 --read-identity
 ```
 
+**The board lock is machine-wide and the kernel owns it.** A run `flock`s
+`/worktrees/m5stack-hil-locks/<board>.lock` (override with `--lock-dir` /
+`$M5STACK_HIL_LOCK_DIR`), so a claim is visible to *every* container on this
+host — that shared path is the point, since the bench is shared. Being refused
+means another run genuinely holds the board: the message quotes its checkout and
+command line, and the answer is to wait or talk to whoever owns it. **Never `rm`
+a lockfile** — the lock is on the inode, so removing the name does not free the
+board, it lets the next run lock a different inode and lets two runs both
+believe they own it. A killed run needs no cleanup at all; the kernel drops the
+lock when the process dies, however it dies.
+
 Boards are **named** in `hil.toml`, never spelled out at a call site: a MAC (and
 the `/dev/serial/by-id/...` path derived from it) is a fact about a rig, so
 swapping hardware or adding a second rig is a config edit and nothing else.

@@ -33,13 +33,14 @@ name = "m5stack-hil"
 path = "src/main.rs"
 
 [lints.rust]
-# `deny`, not `forbid`, for exactly one reason, allowed at exactly one site:
-# `serial::set_control_lines` needs `TIOCMGET`/`TIOCMSET`, and there is no safe
-# std API for a tty's modem lines. `forbid` cannot be overridden even locally,
-# so keeping it would mean giving up holding the port across a Fire27 reset —
-# see `board::Reset::SerialLines` for why that is not an acceptable trade.
-# Every other module stays unsafe-free, and the one block carries a SAFETY
-# comment naming the invariants it relies on.
+# `deny`, not `forbid`, and allowed at exactly two sites, both of them a
+# syscall std does not expose: `serial::set_control_lines` needs
+# `TIOCMGET`/`TIOCMSET` for a tty's modem lines, and `lock::BoardLock::acquire`
+# needs `flock`. `forbid` cannot be overridden even locally, so keeping it would
+# mean giving up holding the port across a Fire27 reset (see
+# `board::Reset::SerialLines`) and giving up a lock the kernel releases on a
+# signal (see `lock`). Every other module stays unsafe-free, and each block
+# carries a SAFETY comment naming the invariants it relies on.
 unsafe_code = "deny"
 
 [lints.clippy]
@@ -101,6 +102,12 @@ toml = "1.1.4"
 # abstraction layered over `serial`'s. A `serialport`-style crate would want to
 # open the port itself — a second handle on one tty, with its own idea of the
 # baud rate — which is more moving parts for less control.
+#
+# It carries `lock`'s `flock` too, for a related reason: the board lock has to
+# be released when a run is KILLED, and only the kernel can promise that. std
+# has no advisory file lock at all, and the alternative — a pid written to a
+# file, checked against `/proc` — is not merely weaker but wrong across
+# containers, where the pid namespaces do not agree. See `lock`.
 libc = "0.2.180"
 
 # Waiting for a USB device to come back after a reset is the one condition this

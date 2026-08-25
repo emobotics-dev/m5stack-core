@@ -34,6 +34,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   need `r == b` and `g == 2 * r`, 32 steps is the RGB565 ceiling rather than a
   gamma limit, and a `SWRESET` after bring-up silently restores the power-on
   curve.
+### Changed
+
+- **HIL: the board lock is an `flock(2)` on a machine-wide path** (#96). It was
+  a lockfile holding a pid, kept under `--out` — which is per-checkout, so two
+  checkouts driving one board never saw each other's claim and one flashed over
+  the other's live run. Moving it to a shared path alone would have made things
+  *worse*: the staleness test read `/proc/<pid>` in the caller's PID namespace,
+  so across two containers each side sees the other's live holder as absent,
+  declares the lock stale, takes the board, and prints a reassuring "took over a
+  stale lock". `flock` has no liveness test to get wrong — the kernel releases
+  the lock when the descriptor closes, including on `SIGKILL`, so the takeover
+  path that produced that lie is gone rather than fixed.
+
+  The directory is `--lock-dir`, else `$M5STACK_HIL_LOCK_DIR`, else `/worktrees`
+  or `~/worktrees`; failing those it falls back to `/run/lock` or `/tmp` **and
+  warns**, because a lock nobody else can see looks exactly like one that works.
+  `--out` keeps the transcripts and no longer decides the lock's scope.
+
+  Verified on the bench, not just in tests: a second run is refused and quotes
+  the holder's checkout and command line without touching the board, and a
+  `SIGKILL`ed holder leaves it immediately reclaimable. `BoardLock::acquire`
+  keeps its signature; `took_over_stale()` is gone, having described a state
+  that can no longer exist.
 
 ## [0.6.1] - 2026-08-22
 

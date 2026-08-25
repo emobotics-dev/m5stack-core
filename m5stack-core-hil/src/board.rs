@@ -384,6 +384,12 @@ pub fn reset_attached(board: &Board, l: &mut Listener<DrainedSource>) -> Result<
 /// USB-Serial-JTAG resets *with the chip*, so the endpoint disappears even for
 /// a JTAG reset that never touched the tty.
 ///
+/// Read that as scoped to the callers here — the ones that have **let go** of
+/// the port. Holding it is a different case and the opposite one: measured
+/// 2026-08-25, a CoreS3's identity is captured straight through a `probe-rs`
+/// reset on a descriptor opened before it, which is what [`reset_attached`]
+/// relies on and why it does not come this way.
+///
 /// **Opening for real is the probe.** A throwaway
 /// [`crate::serial::SerialSource::openable`] poll would discard what its own
 /// read URBs fetched — the boot being waited for — and a failed open is
