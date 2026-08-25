@@ -51,7 +51,7 @@ pub fn wheel(pos: u8) -> (u8, u8, u8) {
 /// `strip_buf` must be in internal RAM (it is the SPI/DMA source — the ESP32
 /// cannot DMA from PSRAM) and at least [`STRIP_BYTES`] long.
 pub async fn draw_status<DI, RST: OutputPin>(
-    display: &mut Display<DI, lcd_async::models::ILI9342CRgb565, RST>,
+    display: &mut Display<DI, m5stack_core::board::display::M5Ili9342cRgb565, RST>,
     strip_buf: &mut [u8],
     lines: &[&str],
 ) where
@@ -91,7 +91,7 @@ pub async fn draw_status<DI, RST: OutputPin>(
 /// `strip_buf` must be in internal RAM (it is the SPI/DMA source — the ESP32
 /// cannot DMA from PSRAM) and at least [`STRIP_BYTES`] long.
 pub async fn draw_panel<DI, RST: OutputPin>(
-    display: &mut Display<DI, lcd_async::models::ILI9342CRgb565, RST>,
+    display: &mut Display<DI, m5stack_core::board::display::M5Ili9342cRgb565, RST>,
     strip_buf: &mut [u8],
     board: &str,
     title: &str,

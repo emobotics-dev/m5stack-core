@@ -264,6 +264,38 @@ backstop for a fully wedged executor.
 - `board::cores3::power_display_reset` — AW9523B LCD/touch reset pulses +
   AXP2101 backlight rail over the shared I2C bus.
 
+#### Panel colour: what an app has to do (nothing) and what it can still get wrong
+
+The BSP programs the ILI9342C's gamma and power registers during bring-up
+(M5Stack's own sequence, via `board::display::M5Ili9342cRgb565`). lcd-async's
+stock model does not, which leaves the controller on its power-on curve and
+lifts the dark end by roughly 8x — a framebuffer `(8, 8, 8)` reads as mid-grey
+instead of near-black (#97).
+
+**An app needs no call, feature or ordering for this.** Every route that hands
+out a panel — both `board::spi2` paths on both boards, and the plain
+`init_ili9342c` / `init_ili9342c_with_reset` entry points — goes through the
+same init, so a display obtained from this crate always has it.
+
+Three things the fix cannot do for you:
+
+- **Neutral greys need `r == b` and `g == 2 * r`.** Green carries one more bit
+  than red and blue in RGB565, so equal channel *numbers* are not a neutral
+  colour. Converting an 8-bit token by truncation (`>>3`, `>>2`) breaks the
+  relation, and at the dark end one LSB is a large relative step, so a value
+  meant as neutral can land with a visible cast. `examples/greyscale.rs`'s
+  `grey()` is the whole rule in one line.
+- **32 neutral steps is the RGB565 ceiling, not a gamma limit.** The panel is
+  262K-colour (6 bits per channel, so 64 neutral steps); this crate drives it at
+  5-6-5. The remaining 32 need an 18-bit pipeline (`ILI9342CRgb666`), which is a
+  BSP change rather than anything an app can choose.
+- **Never software-reset the panel after bring-up.** Gamma lives in controller
+  registers and `SWRESET` returns them to the power-on curve, silently undoing
+  the fix. Sleep and wake are safe — they send only `SLPIN`/`SLPOUT`.
+
+`cargo run --example greyscale` (or `tools/fire27-run.sh greyscale`) draws all 32
+neutral greys as a labelled checkerboard for judging a panel by eye.
+
 ### Memory (`mem::`)
 
 The BSP owns the global heap (feature **`heap`**, implied by `psram`): one call,

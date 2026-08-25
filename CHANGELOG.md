@@ -4,6 +4,37 @@ All notable changes to this crate are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The ILI9342C ran on its power-on gamma curve.** lcd-async's stock model
+  sends MADCTL, inversion, COLMOD, NORON, SLPOUT and DISPON and stops, so the
+  gamma (`0xE0`/`0xE1`) and power (`0xC0`/`0xC1`/`0xC5`) registers were never
+  programmed. Measured on a Fire27, that lifted the dark end by roughly 8x — a
+  framebuffer `(8, 8, 8)` read as mid-grey instead of near-black, making the dark
+  half of a palette unusable as designed (#97).
+
+  `board::display` now drives the panel through `M5Ili9342cRgb565`, which
+  delegates to the stock model's init and then programs M5Stack's own sequence
+  (from M5GFX `Panel_ILI9342::getInitCommands()`). Verified on glass on both
+  boards, against a stubbed-gamma build as the control.
+
+  No app-side change is needed — every path that hands out a panel runs the same
+  init. `Ili9342c<DI, RST>` keeps its name but is now a `Display` over the new
+  model, so code naming `lcd_async::models::ILI9342CRgb565` explicitly must be
+  updated.
+
+### Added
+
+- `examples/greyscale.rs` — a labelled checkerboard of all 32 neutral greys the
+  RGB565 pipeline can express, for judging a panel's tone response by eye.
+- README and `board::display` docs now state what an app must do for correct
+  colour (nothing) and the three things it can still get wrong: neutral greys
+  need `r == b` and `g == 2 * r`, 32 steps is the RGB565 ceiling rather than a
+  gamma limit, and a `SWRESET` after bring-up silently restores the power-on
+  curve.
+
 ## [0.6.1] - 2026-08-22
 
 ### Fixed
