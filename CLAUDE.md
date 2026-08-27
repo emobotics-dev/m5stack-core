@@ -128,8 +128,31 @@ and never lets go of the port — that is what catches the identity line at
   (`reset = "espflash"`) and is not a default anywhere.
 - Serial devices are per-board; use `/dev/serial/by-id/*`. Some bench serials are
   off-limits — check before flashing.
-- Display verification: capture the panel with the phone camera (the
-  `phone-camera` skill / ADB). Release the ADB claim when done.
+- **Display verification: the panel is already on video — look before you
+  reach for the camera.** Every `cores3-run.sh` / `fire27-run.sh` run records
+  the bench phone's camera for its whole duration (flash and reset included) to
+  `work/hil/<board>-<example>-panel.mp4`. So after any run, the answer to "what
+  was on the screen" is a file that already exists, not a photograph somebody
+  has to go and take. `tools/panel-video.sh` does it standalone — `--still` for
+  one frame, a duration and a path for a clip — and `PANEL_VIDEO=0` turns the
+  automatic recording off. Details and the flags that matter:
+  [`tools/README.md`](tools/README.md).
+
+  Video, not stills, because most display questions are about **time**: how
+  long to the first pixel, does it tear, does it flicker, which frame did that
+  artefact appear on. A still cannot answer any of those, and re-photographing
+  until you catch the moment is how an afternoon goes. Pull frames out with
+  `ffmpeg -sseof -0.5 -i <mp4> -frames:v 1 out.png`.
+
+  **Do not judge colour from it.** Camera white balance and the encoder both
+  move it; the recording shows behaviour, and colour is judged by eye on the
+  glass. The capture is also rotated (the phone sits sideways to the boards) —
+  cosmetic, and left uncorrected on purpose so the file stays evidence rather
+  than a re-encode.
+
+  The phone is a single shared device with no lock of its own yet: a run with
+  no phone attached warns and carries on, and two sessions recording at once
+  will simply fail the second. Say so rather than retrying.
 - Anything ad-hoc you write for one investigation goes in gitignored `work/`. If
   you find yourself editing a runner script to do a run, that script is wrong —
   the varying part belongs on the command line or in `hil.toml`.

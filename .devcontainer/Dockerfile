@@ -64,6 +64,41 @@ RUN rm -f "$CARGO_HOME/bin/espflash" "$CARGO_HOME/bin/probe-rs" \
     && cargo install probe-rs-tools \
     && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git" "$CARGO_HOME/.package-cache"
 
+# ── scrcpy: panel video off the bench phone's camera ─────────────
+# The bench phone watches the boards' displays. Stills answer "what is on the
+# panel"; video answers "when" — boot-to-first-pixel, tearing, flicker, and the
+# frame where something changed, lined up against the serial transcript.
+# `tools/panel-video.sh` wraps it and `tools/README.md` documents the flags.
+#
+# The upstream prebuilt, not Debian's package: bookworm's scrcpy predates the
+# camera source entirely (it arrived in 2.2), and this build bundles SDL 3, the
+# ffmpeg libraries and libusb, so it pulls in no apt dependency at all. Pinned
+# by the sha256 of the archive actually verified on this bench.
+#
+# The bundled `adb` is DELETED, and that is not tidiness. scrcpy prefers the adb
+# sitting next to its own binary over the one on PATH — verified by removing it
+# and watching scrcpy still reach for that path — and the bundled one is
+# 37.0.0 against the base image's 29.0.6. Two adb builds on one machine means
+# each kills the other's server on sight, which would break the `phone-camera`
+# skill mid-capture. So: one adb, named explicitly via $ADB.
+USER root
+ARG SCRCPY_VERSION=4.1
+ARG SCRCPY_SHA256=ad56ae8bfeedf41e824945c11dbf55fcb092b3e615b9b486f48a50e30d389635
+RUN curl -fsSL -o /tmp/scrcpy.tar.gz \
+        "https://github.com/Genymobile/scrcpy/releases/download/v${SCRCPY_VERSION}/scrcpy-linux-x86_64-v${SCRCPY_VERSION}.tar.gz" \
+    && echo "${SCRCPY_SHA256}  /tmp/scrcpy.tar.gz" | sha256sum -c - \
+    && mkdir -p /opt/scrcpy \
+    && tar xzf /tmp/scrcpy.tar.gz -C /opt/scrcpy --strip-components=1 \
+    && rm -f /tmp/scrcpy.tar.gz /opt/scrcpy/adb \
+    && ln -sf /opt/scrcpy/scrcpy /usr/local/bin/scrcpy \
+    && chmod -R a+rX /opt/scrcpy
+
+# scrcpy resolves `scrcpy-server` relative to its REAL path, so the symlink
+# above is fine; only the adb it shells out to needs naming.
+ENV ADB=/usr/bin/adb
+
+USER claude
+
 # ── Wire the linker dir onto PATH in .clco-env AND .bashrc ────────
 # /opt/esp_elf_bin_path holds xtensa-esp32-elf-gcc / xtensa-esp32s3-elf-gcc,
 # referenced as linkers by .cargo/config.toml.

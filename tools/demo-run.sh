@@ -24,9 +24,17 @@
 # argument is forwarded to the harness verbatim, so a new harness flag needs no
 # change either.
 #
+# The bench phone's camera records the panel for the whole run, automatically —
+# see `tools/panel-video.sh`. A display bug is usually a question about *time*
+# ("when did it appear", "does it tear"), and the run that would answer it is
+# over before anyone thinks to photograph it. So the evidence is taken every
+# time and thrown away when it is not needed, rather than the other way round.
+# `PANEL_VIDEO=0` turns it off; no phone attached is a warning, not a failure.
+#
 #   HIL_BOARD      board name in hil.toml            (default: the board kind)
 #   HIL_RIG        rig name in hil.toml              (default: its default_rig)
 #   DEMO_FEATURES  cargo features for the example build (default: ex-<kind>)
+#   PANEL_VIDEO    0 to skip recording the panel     (default: record)
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -72,7 +80,41 @@ cargo build --release --manifest-path "$root/Cargo.toml" \
     --no-default-features --features "$FEATURES" \
     --target "$TARGET" --example "$BIN" >&2
 
-exec "$root/tools/hil.sh" \
+# ── Panel video, for the whole run ────────────────────────────────
+# Started BEFORE the harness, so the recording covers the flash and the reset
+# rather than only the capture window — first-pixel timing lives in exactly that
+# gap. The time limit is a ceiling and not a duration: a write costs ~40 s
+# before the capture even begins, and the recorder is stopped the moment the
+# run returns.
+#
+# Best-effort by design. No phone, or a phone another rig is using, must not
+# fail a serial run that never needed the camera — panel-video.sh says so on
+# stderr and exits, and the `kill` below then has nothing to do.
+VIDEO_PID=""
+if [ "${PANEL_VIDEO:-1}" != "0" ]; then
+    "$root/tools/panel-video.sh" $((SECS + 180)) "$root/work/hil/$KIND-$BIN-panel.mp4" >&2 &
+    VIDEO_PID=$!
+fi
+
+# `exec` is gone deliberately: the recorder has to be stopped on the way out,
+# and an exec'd process never comes back to do it. Runs on every path — normal
+# exit, error, and Ctrl-C — because a trap that only fires on success is the
+# leak it was meant to prevent.
+stop_video() {
+    if [ -n "$VIDEO_PID" ]; then
+        # SIGTERM, never -9: scrcpy finalises the mp4 on a clean signal, and a
+        # SIGKILLed recording is a file with no index that nothing will play.
+        kill -TERM "$VIDEO_PID" 2>/dev/null || true
+        wait "$VIDEO_PID" 2>/dev/null || true
+    fi
+}
+# Explicit codes on the signal paths: a handler that just returns would let the
+# script fall off its end and report success for a run somebody interrupted.
+trap 'stop_video; exit 130' INT
+trap 'stop_video; exit 143' TERM
+trap stop_video EXIT
+
+"$root/tools/hil.sh" \
     --board "$BOARD" ${HIL_RIG:+--rig "$HIL_RIG"} \
     --ensure-image "$root/target/$TARGET/release/examples/$BIN" \
     --capture "$SECS" "$@"

@@ -34,6 +34,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   need `r == b` and `g == 2 * r`, 32 steps is the RGB565 ceiling rather than a
   gamma limit, and a `SWRESET` after bring-up silently restores the power-on
   curve.
+- **HIL runs record the panel on video, automatically.** `cores3-run.sh` /
+  `fire27-run.sh` now start `tools/panel-video.sh` for the whole run — flash and
+  reset included — leaving `work/hil/<board>-<example>-panel.mp4` beside the
+  serial transcript. `PANEL_VIDEO=0` opts out; a missing phone warns rather than
+  failing a run that never needed a camera.
+
+  It replaces photographing the screen by hand, because nearly every display
+  question is about *time* — first pixel, tearing, flicker, which frame an
+  artefact appeared on — and a still answers none of them. Frames come out with
+  `ffmpeg` afterwards, so the still workflow is a subset. Colour is explicitly
+  not trustworthy from it: the camera and the encoder both move it, so the
+  recording shows behaviour and colour is judged on the glass.
+
+  `scrcpy 4.1` is installed in `.devcontainer/Dockerfile` from the upstream
+  prebuilt, pinned by sha256 — Debian's package predates the camera source
+  entirely, and the prebuilt bundles SDL 3, the ffmpeg libraries and libusb, so
+  it adds no apt dependency. Its bundled `adb` is deleted deliberately: scrcpy
+  prefers the one beside its own binary, and at 37.0.0 against the base image's
+  29.0.6 the two kill each other's servers, which would break the existing
+  `phone-camera` flow mid-capture.
+
 ### Changed
 
 - **HIL: the board lock is an `flock(2)` on a machine-wide path** (#96). It was
