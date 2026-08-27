@@ -53,8 +53,13 @@ tools/fire27-run.sh onewire 30           # onewire is Fire27-only
 | `HIL_BOARD` | the board kind | board name in `hil.toml` |
 | `HIL_RIG` | the file's `default_rig` | rig name in `hil.toml` |
 | `DEMO_FEATURES` | the board kind | cargo features for the demo build |
+| `PANEL_VIDEO` | record | `0` to skip recording the panel |
 
 Trailing arguments are forwarded to `m5stack-hil` verbatim.
+
+Each run also leaves **video of the panel** in
+`work/hil/<board>-<example>-panel.mp4`, recorded from the bench phone's camera
+for the whole run — see below.
 
 Both are one line each: they name a board kind and hand everything else to
 `demo-run.sh`, which is where the build knowledge lives (a target triple and a
@@ -65,6 +70,65 @@ apart, because there is only one of them.
 Everything else a board needs — which port, which baud, how to reset it, what to
 flash it with — is in `hil.toml` and not here, so the scripts stay identical
 across rigs.
+
+## `panel-video.sh` — what the screen actually did
+
+The bench phone's camera watches the boards' displays. This records it.
+
+```sh
+tools/panel-video.sh                       # 20 s -> work/hil/panel-<stamp>.mp4
+tools/panel-video.sh 45 work/hil/after.mp4
+tools/panel-video.sh --still               # one frame -> .png
+tools/panel-video.sh --still work/hil/before.png
+```
+
+**You usually do not need to run it.** `cores3-run.sh` / `fire27-run.sh` start it
+for every run, covering the flash and the reset as well as the capture window,
+so the recording exists before anyone decides they want it. Reach for it
+directly when the clip is not tied to a demo run — comparing two firmware builds
+side by side, for instance.
+
+Why video rather than the still-photo workflow it replaces: nearly every display
+question is really about **time**. How long until the first pixel, does it tear,
+does it flicker, which frame did that artefact appear on. A photograph answers
+none of them, and taking photographs until one catches the moment is an
+afternoon. Frames are free afterwards:
+
+```sh
+ffmpeg -sseof -0.5 -i work/hil/cores3-display-panel.mp4 -frames:v 1 last.png
+```
+
+| variable | default | meaning |
+|---|---|---|
+| `PANEL_CAMERA_SIZE` | `1920x1080` | capture size |
+| `PANEL_CAMERA_ID` | scrcpy's choice | which camera |
+| `PANEL_ORIENTATION` | none | `90`, `180`, … when a human has to look at it |
+| `PANEL_PHONE` | the only device | adb serial, for more than one phone |
+| `PANEL_VIDEO` | record | `0` stops `demo-run.sh` recording at all |
+
+Three things it does not do, each for a reason:
+
+- **It does not tell you about colour.** Camera white balance and the encoder
+  both move it. The recording is for behaviour; colour is judged by eye on the
+  glass.
+- **It does not rotate.** The phone sits sideways to the boards, so clips come
+  out sideways. Correcting it means re-encoding, and the file is evidence —
+  `PANEL_ORIENTATION` or an ffmpeg `transpose` when a person needs to watch it.
+- **It does not lock the phone.** Unlike a board, the phone has no claim of its
+  own yet: a missing phone is a warning and the run continues, and a second
+  simultaneous recording just fails. Worth fixing the way the board lock was, if
+  two rigs ever contend for one phone.
+
+Mechanically it is `scrcpy --video-source=camera`, installed from the upstream
+prebuilt in `.devcontainer/Dockerfile`. Two findings from getting it working
+there, both measured, both easy to trip over again:
+
+- `--no-playback` is **not** enough for a headless container — it still creates
+  a window and dies with *"No available video device"*. `--no-window` is the
+  one.
+- scrcpy prefers the `adb` next to its own binary over the one on `PATH`, and
+  the bundled copy (37.0.0) fights the base image's (29.0.6) over the adb
+  server. The image deletes the bundled one and names the survivor in `$ADB`.
 
 ## Why this replaces the hand-written runners
 
@@ -103,9 +167,40 @@ Everything below used to be retyped, or rewritten, per investigation:
   view. A board that dies mid-sentence never sends its closing newline, and
   those bytes are exactly the ones worth having.
 
-Two runs cannot fight over a board either: the harness takes a lockfile keyed to
-the board's stable id and, if another process holds it, **refuses and names the
-holder** rather than killing it.
+## The board lock
+
+Two runs cannot fight over a board: the harness `flock`s a file keyed to the
+board's stable id and, if another run holds it, **refuses and names the holder**
+rather than killing it. The refusal quotes what the holder recorded about itself
+— its checkout, its command line, when it started — because across containers
+its pid alone names nothing you can act on.
+
+Three properties, and each is the kernel's rather than this crate's:
+
+- **Released however a run dies.** The lock is the open descriptor, so `Drop`,
+  a panic, `SIGTERM` and `SIGKILL` all release it. There is no stale lockfile
+  to clean up and no takeover heuristic — the earlier pid-file version needed
+  one and got it wrong across containers, where PID namespaces disagree.
+- **Machine-wide, not per-checkout.** `--out` holds transcripts, which belong to
+  a checkout; the lock belongs to the machine. Pointing both at `work/hil` was
+  the defect: two checkouts driving one board never saw each other's claim, and
+  one flashed over the other's live run.
+- **Never delete a lockfile.** It is a name for the inode the lock lives on, so
+  removing it does not free the board — it lets the next run lock a *different*
+  inode, and then two runs both believe they own the board. The file staying
+  behind, empty and unlocked, is the correct resting state.
+
+The directory is `--lock-dir`, else `$M5STACK_HIL_LOCK_DIR`, else the first of
+`/worktrees` or `~/worktrees` that exists (in a clco container the former is the
+host's `~/worktrees`, shared with every other container on the machine — which
+is exactly the scope a board lock needs). Failing those it falls back to
+`/run/lock` or `/tmp` **and says so on stderr**, because a lock in a directory
+nobody else can see looks identical to one that works.
+
+The lock is the first layer, not the only one. It says who *should* have the
+board; `--read-identity` says what is actually on it. A stray `cat` or an
+`espflash` someone ran by hand takes no lock and so is invisible to it — that
+holder is caught by `serial`'s own `/proc` scan when the port is opened.
 
 ## Flash frequency, deliberately
 
