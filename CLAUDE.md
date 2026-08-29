@@ -39,9 +39,17 @@ must therefore resolve **entirely from crates.io** — no `git =` / `path =` dep
 - Before releasing, verify **all three parts** of the gate:
   1. `cargo package --no-verify`, then confirm the packaged `Cargo.toml` has no
      `git =` / `[patch]` (only the `[lib]` `path = "src/lib.rs"`).
-  2. `cargo package --list` shows **exactly 52 files** — `src/`, `tools/`, `docs/` and the
-     named top-level assets. A surprise means `[package] include` needs a
-     deliberate edit, never a `--allow-dirty` shrug (#59).
+  2. `cargo package --list` shows a **known** file count — `src/`, `tools/`,
+     `docs/` and the named top-level assets. A surprise means `[package]
+     include` needs a deliberate edit, never a `--allow-dirty` shrug (#59).
+
+     The number is **stale and deliberately not restated here**: it was 52, and
+     `tools/` is packaged, so #99 (`panel-video.sh`) and #101 (`hil-smoke.sh`)
+     each moved it. It cannot be re-derived on the 1.2 stack either, because
+     part 1 does not resolve (see the note above). **Re-derive and record it in
+     the same commit as the next release** — a count that is confidently wrong
+     is worse than one that admits it is unknown, since the whole point of this
+     check is that a surprise is meaningful.
   3. **Build the packaged crate, not the repo.** Unpack the `.crate` somewhere
      else, add `[workspace]`, and `cargo build --release --features fire27`
      inside it. This is the only check that sees what a consumer gets. 0.6.0
