@@ -95,12 +95,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   MSRV is unchanged at **1.96**, still above the esp-hal family's own (now
   1.95). No behavioural change is intended on either board.
 
+- **The esp-hal fork shrank by two thirds.** `local-1.1.2` carried 25 patches on
+  top of upstream; `local-main` carries **9**. esp-hal 1.2 absorbed the rest —
+  the SPI `Cell`/`DmaState` data races, the ESP32 SPI hang, RX-descriptor-fault
+  recovery, the zero-copy `write_async` path, the USB-serial fixes, and the
+  `esp32s3` PAC renames that made the CoreS3 consumer pin necessary in the first
+  place. Where upstream now solves a problem we had patched, this crate takes
+  upstream's solution. The README lists the 9 that genuinely remain, and says to
+  re-derive that list with `git log esp-hal-v1.2.0-rc.0..<rev>` rather than trust
+  the table after a bump.
+
 - **`trouble-host` moves to 0.7**, releasing a hold that was never about
   trouble-host: it needs bt-hci 0.9, and the fork's `esp-radio` now links 0.9
   where 0.18 linked 0.8. The BSP exposes only the controller and names no
   bt-hci type itself, so this reaches the examples alone. Note the *published*
   `esp-radio 1.0.0-beta.0` still declares `bt-hci ^0.8` — the pairing documented
   here is the fork's.
+
+- **`oxivgl`/`oxivgl-sys` are temporarily `[patch]`ed to a git rev.** Published
+  oxivgl 0.8.0 requires `esp-hal ^1.1.0`, which cannot select a `1.2.0-rc.0`
+  pre-release, and it is an *unconditional* dev-dependency (cargo forbids
+  optional dev-deps) — so it blocked **every** example target, not just the LVGL
+  ones. The pinned rev is oxivgl's `v0.8.0` **plus its own esp-hal 1.2 bump**
+  (emobotics/oxivgl#13), deliberately not its master, which carries an unrelated
+  `Ui::init`/`Buffers` redesign. Examples only; `cargo publish` ignores
+  `[patch]`. Remove it once oxivgl 0.9.0 is on crates.io.
 
 - **HIL: the board lock is an `flock(2)` on a machine-wide path** (#96). It was
   a lockfile holding a pid, kept under `--out` — which is per-checkout, so two

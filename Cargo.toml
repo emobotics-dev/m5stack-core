@@ -231,6 +231,20 @@ esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8
 # Without this they resolve to two crates and the semaphore handle oxivgl returns
 # is a different type from the one esp-rtos registers.
 esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+# INTERIM — remove once oxivgl 0.9.0 is on crates.io, then bump the dev-dep
+# below to it. Published oxivgl 0.8.0 requires `esp-hal ^1.1.0`, which cannot
+# select the 1.2.0-rc.0 pre-release, and it is an *unconditional* dev-dependency
+# (cargo forbids optional dev-deps), so 0.8.0 blocks every example target — not
+# just the LVGL ones. Both halves must come from the one source or the
+# `oxivgl_render_scratch_*` C-to-Rust hooks drift apart and the lvgl example
+# fails to link, which is why oxivgl-sys is patched alongside it.
+#
+# The rev is oxivgl's **v0.8.0 tag plus the dependency bump**, not its master.
+# Master carries an unreleased `Ui::init`/`Buffers` redesign; pointing here at
+# master would drag that API migration into an esp-hal port, which is a
+# different change with its own on-glass verification.
+oxivgl     = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "71c099db612d2b9640986f10aaeacfc77817a2ef" }
+oxivgl-sys = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "71c099db612d2b9640986f10aaeacfc77817a2ef" }
 
 [workspace]
 # `m5stack-core-build` is a HOST crate, and a member — including an implicit one,

@@ -54,7 +54,7 @@ use crate::common::{board, shim};
 use embassy_executor::Spawner;
 use esp_hal::{
     Blocking,
-    dma::DmaRxBuf,
+    dma::{DmaRxBuf, aligned::DmaAlignedMut},
     dma_buffers,
     gpio::AnyPin,
     spi::{
@@ -257,7 +257,13 @@ async fn main(spawner: Spawner) {
     );
 
     let (rx_buffer, rx_descriptors, _, _) = dma_buffers!(64, 64);
-    let mut rx = Some(DmaRxBuf::new(rx_descriptors, rx_buffer).expect("rx dma buf"));
+    let mut rx = Some(
+        DmaRxBuf::new(
+            DmaAlignedMut::new(rx_descriptors).expect("dma_buffers! is DMA-aligned"),
+            DmaAlignedMut::new(rx_buffer).expect("dma_buffers! is DMA-aligned"),
+        )
+        .expect("rx dma buf"),
+    );
 
     // Vectors. `want` is the wire the ESP-IDF transform produces; the data
     // phase of each is padded so the transaction clocks >= 32 bits.

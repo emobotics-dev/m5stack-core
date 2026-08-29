@@ -129,11 +129,14 @@ together. `esp_rtos::start(..)` must run before any radio is created.
 `static`-lifetime `StackResources`, then spawns one task:
 
 ```rust
-use m5stack_core::driver::radio::wifi::{self, AuthenticationMethod, IpSetup, StaCredentials};
+use m5stack_core::driver::radio::wifi::{
+    self, AuthenticationMethodConfig, IpSetup, StaCredentials,
+};
 
 let wifi = wifi::Wifi::new(peripherals.WIFI)?;
 let (stack, control, runner) = wifi.into_sta(
-    StaCredentials { ssid, password, auth: AuthenticationMethod::Wpa2Personal },
+    // The key lives in the auth variant that uses one; `Open` takes none.
+    StaCredentials { ssid, auth: AuthenticationMethodConfig::Wpa2Personal(password.try_into()?) },
     IpSetup::Dhcp,                                       // or IpSetup::Static(..)
     seed,
     make_static!(embassy_net::StackResources::<3>::new()),
@@ -752,23 +755,36 @@ The **library** depends only on **stock crates.io** crates (`esp-hal` 1.2.0-rc.0
 
 The **examples**, and all local workspace builds, are redirected to a fork —
 [`emobotics-dev/esp-hal`](https://github.com/emobotics-dev/esp-hal/tree/local-main) —
-via `[patch.crates-io]`. The fork is esp-hal 1.2.0-rc.0 plus a small set of **ESP32
-fixes not yet upstream**, primarily **SPI-DMA correctness** that the LVGL
-display example's `SpiDma` flush depends on:
+via `[patch.crates-io]`. It is esp-hal 1.2.0-rc.0 plus **nine** ESP32 patches
+that are not upstream yet:
 
-- `feat(spi)` — zero-copy DMA in `write_async`
-- `fix(spi-dma)` — ESP32 PDMA TX unaligned-length wedge (chained-descriptor fix)
-- `fix(spi/dma)` — recover from an RX descriptor fault instead of hanging
-- `fix(spi)` — bound the ESP32 post-DONE busy-re-wake (silent SD-card wedge)
+| | |
+|---|---|
+| `fix(dma)` | make GDMA FIFO over/underflow interrupts reachable and clearable |
+| `fix(spi)` | pre-encode the command phase so it reaches the wire MSB-first |
+| `feat(spi)` | arm a DMA transfer without a waiter, for ISR-chained drivers |
+| `fix(i2c)` | recover on every NACK; drop the misattributed radio-protection |
+| `fix(esp-println)` | bound the ESP32 UART write critical section |
+| `dma`, `task` | remove two UB sites found by an aliasing audit |
+| `feat(esp-rtos)` | per-task stack high-water marks |
+| `diag(esp-alloc)` | log OOM with size + heap state |
+| `log` | millisecond timestamps, colour only the severity |
 
-plus assorted ESP32 robustness fixes (linker stack-guard sizing, I2C NACK
-handling, `esp-println` UART critical-section bound).
+**The fork shrank by two thirds at the 1.2 port**: the `local-1.1.2` branch
+carried 25 patches, and esp-hal 1.2 absorbed 16 of them — the SPI data races,
+the ESP32 SPI hang, the RX-descriptor-fault recovery, the zero-copy
+`write_async` path, the USB-serial fixes, and the PAC renames that made the
+CoreS3 consumer pin necessary. Those are upstream's code now, not ours; the
+list above is what genuinely remains. Re-derive it with
+`git log esp-hal-v1.2.0-rc.0..<rev>` against the fork rather than trusting this
+table after the next bump.
 
 Both the `[patch]` and the example git dependencies are pinned to a **commit
 rev**, not a branch, so builds are reproducible. `cargo publish` ignores
 `[patch]`, so a published `m5stack-core` resolves the plain crates.io versions.
-The example UI crate uses the **crates.io** `oxivgl` 0.5 / `oxivgl-sys` 0.2
-releases (no git pin).
+The example UI crate uses `oxivgl` / `oxivgl-sys`, pinned as a matched pair.
+They are temporarily patched to a git rev while oxivgl's own esp-hal 1.2 bump
+awaits a crates.io release; the `[patch]` entry says so and names its exit.
 
 **Roadmap:** upstream these patches; once they land in a released esp-hal, the
 fork and the `[patch]` are dropped.

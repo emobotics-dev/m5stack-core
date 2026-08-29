@@ -58,7 +58,7 @@ mod common;
 use crate::common::{board, shim};
 use embassy_executor::Spawner;
 use esp_hal::{
-    dma::DmaTxBuf,
+    dma::{DmaTxBuf, aligned::DmaAlignedMut},
     dma_buffers,
     gpio::AnyPin,
     peripherals::{DMA, DMA_CH0, SPI2, SYSTEM},
@@ -196,7 +196,11 @@ async fn run_round(round: u32) {
 
     let (_rx_buffer, _rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(TX_LEN);
     tx_buffer.fill(0xA5);
-    let tx = DmaTxBuf::new(tx_descriptors, tx_buffer).expect("tx dma buf");
+    let tx = DmaTxBuf::new(
+        DmaAlignedMut::new(tx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(tx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("tx dma buf");
 
     log::info!("Part 1: inducing a TX underrun via GDMA_OUT_LINK_CH{DMA_CHANNEL}.OUTLINK_STOP");
     log::info!(

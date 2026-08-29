@@ -24,13 +24,12 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use block_device_driver::BlockDevice;
 use embassy_embedded_hal::shared_bus::asynch::spi::SpiDeviceWithConfig;
 use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::{Delay, Timer};
-use esp_hal::dma::{DmaRxBuf, DmaTxBuf};
+use esp_hal::dma::{DmaRxBuf, DmaTxBuf, aligned::DmaAlignedMut};
 use esp_hal::dma_buffers;
 use static_cell::make_static;
 
@@ -41,8 +40,16 @@ async fn main(spawner: Spawner) {
     common::boot!(spawner, board, Default);
 
     let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(512, 512);
-    let dma_rx = DmaRxBuf::new(rx_descriptors, rx_buffer).expect("DMA rx");
-    let dma_tx = DmaTxBuf::new(tx_descriptors, tx_buffer).expect("DMA tx");
+    let dma_rx = DmaRxBuf::new(
+        DmaAlignedMut::new(rx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(rx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("DMA rx");
+    let dma_tx = DmaTxBuf::new(
+        DmaAlignedMut::new(tx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(tx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("DMA tx");
 
     let (parts, card_cs) = board.spi2.into_parts(dma_rx, dma_tx).expect("SPI2 parts");
     let mut bus = parts.bus; // display never initialised — `parts` dropped here

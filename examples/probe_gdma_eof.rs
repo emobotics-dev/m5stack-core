@@ -46,7 +46,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use crate::common::{board, shim};
 use embassy_executor::Spawner;
 use esp_hal::{
-    dma::DmaRxBuf,
+    dma::{DmaRxBuf, aligned::DmaAlignedMut},
     dma_buffers,
     gpio::AnyPin,
     handler,
@@ -158,7 +158,11 @@ async fn main(_spawner: Spawner) {
     spi_dma.listen(SpiInterrupt::TransferDone);
 
     let (rx_buffer, rx_descriptors, _tx_buffer, _tx_descriptors) = dma_buffers!(3169);
-    let mut rx = DmaRxBuf::new(rx_descriptors, rx_buffer).expect("rx dma buf");
+    let mut rx = DmaRxBuf::new(
+        DmaAlignedMut::new(rx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(rx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("rx dma buf");
 
     let mut any_not_set = false;
     let mut total_transfers = 0u64;
