@@ -61,7 +61,6 @@ use esp_hal::{
     dma::DmaTxBuf,
     dma_buffers,
     gpio::AnyPin,
-    interrupt::software::SoftwareInterruptControl,
     peripherals::{DMA, DMA_CH0, SPI2, SYSTEM},
     spi::{
         Mode,
@@ -147,9 +146,8 @@ async fn main(_spawner: Spawner) {
     let p = board::init();
 
     let tg0 = TimerGroup::new(p.TIMG0);
-    let sw_int = SoftwareInterruptControl::new(p.SW_INTERRUPT);
     mem::init_heap(HeapProfile::Default);
-    esp_rtos::start(AnyTimer::from(tg0.timer0), sw_int.software_interrupt0);
+    esp_rtos::start(AnyTimer::from(tg0.timer0), p.FROM_CPU_INTR0);
     let _console = shim::init_console(_spawner, board::console_serial(p.USB_DEVICE));
 
     log::info!("#17 SPI2/GDMA fault-termination probe on {}", board::NAME);

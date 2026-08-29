@@ -288,7 +288,7 @@ async fn main(spawner: Spawner) {
     #[cfg(not(feature = "ex-ui-flush-thread"))]
     {
         let int_exec = make_static!(esp_rtos::embassy::InterruptExecutor::new(
-            board.system.sw_int.software_interrupt1
+            board.system.sw_int.intr1
         ));
         int_exec
             .start(esp_hal::interrupt::Priority::min())
@@ -322,7 +322,7 @@ async fn main(spawner: Spawner) {
         let stack = make_static!(esp_hal::system::Stack::<8192>::new());
         esp_rtos::start_second_core(
             board.system.cpu_ctrl,
-            board.system.sw_int.software_interrupt1,
+            board.system.sw_int.intr1,
             stack,
             || {},
         );

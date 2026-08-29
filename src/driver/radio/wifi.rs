@@ -32,10 +32,12 @@
 //!   reclaimed on ESP32, less on S3).
 
 use esp_hal::peripherals::WIFI;
-use esp_radio::wifi::{ControllerConfig, Interfaces, WifiController, scan::ScanConfig};
+use esp_radio::wifi::{ControllerConfig, WifiController, scan::ScanConfig};
 use thiserror_no_std::Error;
 
-pub use esp_radio::wifi::{AuthenticationMethod, ap::AccessPointInfo};
+pub use esp_radio::wifi::{
+    AuthenticationMethod, AuthenticationMethodConfig, Password, ap::AccessPointInfo,
+};
 
 /// Scan results, capped at 16 access points.
 pub type ScanList = heapless::Vec<AccessPointInfo, 16>;
@@ -46,18 +48,17 @@ pub enum WifiError {
     /// Error reported by the underlying esp-radio WiFi controller.
     #[error("WiFi controller error")]
     Controller(#[from] esp_radio::wifi::WifiError),
+    /// The station interface is a process-wide singleton and is already held.
+    #[error("WiFi station interface already taken")]
+    StationTaken,
 }
 
-/// Low-level WiFi handle: owns the controller and its interfaces.
+/// Low-level WiFi handle: owns the controller.
 ///
 /// Create with [`Wifi::new`] for scan-only use, or call [`Wifi::into_sta`]
 /// (requires `wifi-sta`) to bring up a station with an `embassy_net::Stack`.
 pub struct Wifi {
     controller: WifiController<'static>,
-    // Only consumed by `into_sta` (the `wifi-sta` feature); scan-only builds hold
-    // it for the station device but never read it.
-    #[cfg_attr(not(feature = "wifi-sta"), allow(dead_code))]
-    interfaces: Interfaces<'static>,
 }
 
 impl Wifi {
@@ -65,10 +66,8 @@ impl Wifi {
     ///
     /// `esp_rtos::start(..)` must already be running.
     pub fn new(wifi: WIFI<'static>) -> Result<Self, WifiError> {
-        let (controller, interfaces) = esp_radio::wifi::new(wifi, controller_config())?;
         Ok(Self {
-            controller,
-            interfaces,
+            controller: WifiController::new(wifi, controller_config())?,
         })
     }
 
@@ -123,12 +122,12 @@ mod sta {
 
     /// Station credentials for [`Wifi::into_sta`].
     pub struct StaCredentials<'a> {
-        /// Network SSID.
+        /// Network SSID (at most 32 bytes).
         pub ssid: &'a str,
-        /// Pre-shared key (empty for open networks).
-        pub password: &'a str,
-        /// Authentication method (`Wpa2Personal` is a sane default).
-        pub auth: AuthenticationMethod,
+        /// Authentication method, carrying the pre-shared key where one
+        /// applies — esp-radio 1.0 pairs the two, so an `Open` network cannot
+        /// be given a password by mistake.
+        pub auth: AuthenticationMethodConfig,
     }
 
     /// How the station obtains its IPv4 configuration.
@@ -171,7 +170,7 @@ mod sta {
     /// The owned controller + network runner. Hand to [`wifi_task`].
     pub struct WifiRunner {
         controller: WifiController<'static>,
-        net: embassy_net::Runner<'static, Interface<'static>>,
+        net: embassy_net::Runner<'static, Interface>,
         desired_up: bool,
     }
 
@@ -192,15 +191,14 @@ mod sta {
             seed: u64,
             resources: &'static mut embassy_net::StackResources<N>,
         ) -> Result<(embassy_net::Stack<'static>, WifiControl, WifiRunner), WifiError> {
-            let Wifi {
-                mut controller,
-                interfaces,
-            } = self;
+            let Wifi { mut controller } = self;
+            // A singleton since esp-radio 1.0: claim it here rather than in
+            // `Wifi::new`, so a scan-only build never holds it.
+            let device = Interface::try_station().ok_or(WifiError::StationTaken)?;
 
             let station = StationConfig::default()
-                .with_ssid(creds.ssid)
-                .with_password(creds.password.into())
-                .with_auth_method(creds.auth);
+                .with_ssid(creds.ssid.try_into()?)
+                .with_authentication(creds.auth);
             controller.set_config(&Config::Station(station))?;
             // Favor responsiveness over the blob's default power-save heuristics.
             controller.set_power_saving(PowerSaveMode::None)?;
@@ -209,7 +207,7 @@ mod sta {
                 IpSetup::Dhcp => embassy_net::Config::dhcpv4(Default::default()),
                 IpSetup::Static(cfg) => embassy_net::Config::ipv4_static(cfg),
             };
-            let (stack, net) = embassy_net::new(interfaces.station, net_config, resources, seed);
+            let (stack, net) = embassy_net::new(device, net_config, resources, seed);
 
             Ok((
                 stack,

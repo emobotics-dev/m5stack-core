@@ -114,7 +114,7 @@ mod imp {
     use esp_hal::{
         Async,
         peripherals::USB_DEVICE,
-        usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx, UsbSerialJtagTx},
+        usb::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx, UsbSerialJtagTx},
     };
 
     /// RX half → `serial_cmd` (async poller); TX half → the drain task.

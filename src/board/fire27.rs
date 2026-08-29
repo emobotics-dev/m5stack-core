@@ -3,18 +3,17 @@
 
 use esp_hal::{
     Blocking,
-    dma::AnySpiDmaChannel,
+    dma::SpiDmaChannel,
     gpio::AnyPin,
     i2c::master::{BusTimeout, Config as I2cConfig, I2c},
-    interrupt::software::SoftwareInterruptControl,
     peripherals::{BT, PCNT, Peripherals, RMT, UART0, WIFI},
     spi::master::AnySpi,
     time::Rate,
     timer::{AnyTimer, timg::TimerGroup},
 };
 
-use crate::board::SystemResources;
 use crate::board::spi2::Spi2Resources;
+use crate::board::{SoftwareInterrupts, SystemResources};
 use crate::io::buttons::ButtonResources;
 
 /// External M5-Bus pins the BSP does not claim for on-board functions. What
@@ -70,7 +69,7 @@ pub struct Board {
     pub spi3: AnySpi<'static>,
     /// PDMA channel for [`Self::spi3`] — SPI3's own dedicated PDMA unit, not
     /// shared with `spi2` (`DMA_SPI2`).
-    pub spi3_dma: AnySpiDmaChannel<'static>,
+    pub spi3_dma: SpiDmaChannel<'static>,
     /// External SPI PSRAM (~4 MB) — feed to `mem::psram_map` / `mem::psram_split`
     /// (the ESP32 cannot DMA from PSRAM). [feature `psram`]
     pub psram: esp_hal::peripherals::PSRAM<'static>,
@@ -85,7 +84,7 @@ impl Board {
     pub fn split(peripherals: Peripherals) -> Self {
         let spi2 = Spi2Resources {
             spi2: AnySpi::from(peripherals.SPI2),
-            spi2_dma: AnySpiDmaChannel::from(peripherals.DMA_SPI2),
+            spi2_dma: SpiDmaChannel::from(peripherals.DMA_SPI2),
             sck: AnyPin::from(peripherals.GPIO18),
             mosi: AnyPin::from(peripherals.GPIO23),
             miso: AnyPin::from(peripherals.GPIO19),
@@ -115,7 +114,12 @@ impl Board {
         let tg0 = TimerGroup::new(peripherals.TIMG0);
         let tg1 = TimerGroup::new(peripherals.TIMG1);
         let system = SystemResources {
-            sw_int: SoftwareInterruptControl::new(peripherals.SW_INTERRUPT),
+            sw_int: SoftwareInterrupts {
+                intr0: peripherals.FROM_CPU_INTR0,
+                intr1: peripherals.FROM_CPU_INTR1,
+                intr2: peripherals.FROM_CPU_INTR2,
+                intr3: peripherals.FROM_CPU_INTR3,
+            },
             timer0_0: AnyTimer::from(tg0.timer0),
             timer0_1: AnyTimer::from(tg0.timer1),
             timer1_0: AnyTimer::from(tg1.timer0),
@@ -137,7 +141,7 @@ impl Board {
             rmt: peripherals.RMT,
             pcnt: peripherals.PCNT,
             spi3: AnySpi::from(peripherals.SPI3),
-            spi3_dma: AnySpiDmaChannel::from(peripherals.DMA_SPI3),
+            spi3_dma: SpiDmaChannel::from(peripherals.DMA_SPI3),
             psram: peripherals.PSRAM,
             m5bus: M5Bus {
                 gpio5: AnyPin::from(peripherals.GPIO5),

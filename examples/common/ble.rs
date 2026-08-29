@@ -66,15 +66,13 @@ pub async fn ble_scan_task(ble: BleRadio) {
 
     // Fixed local random address — fine for a test device.
     let address = Address::random([0xff, 0x8f, 0x1b, 0x05, 0xe4, 0xff]);
-    let mut resources: HostResources<DefaultPacketPool, 1, 1> = HostResources::new();
+    // 0.7 put the controller in `HostResources`' first generic slot.
+    let mut resources: HostResources<_, DefaultPacketPool, 1, 1> = HostResources::new();
     let stack = trouble_host::new(controller, &mut resources).set_random_address(address);
-    let Host {
-        central,
-        mut runner,
-        ..
-    } = stack.build();
+    let stack = stack.build();
+    let mut runner = stack.runner();
 
-    let mut scanner = Scanner::new(central);
+    let mut scanner = Scanner::new(stack.central());
     let handler = PeerCollector;
 
     let _ = join(runner.run_with_handler(&handler), async {

@@ -17,8 +17,9 @@ pub use multicore::run_app_core;
 pub mod spi2;
 
 use esp_hal::{
-    interrupt::software::SoftwareInterruptControl,
-    peripherals::{CPU_CTRL, LPWR, Peripherals},
+    peripherals::{
+        CPU_CTRL, FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR, Peripherals,
+    },
     timer::AnyTimer,
 };
 
@@ -45,7 +46,7 @@ pub fn init() -> Peripherals {
 /// interrupts, the second core, and the RTC domain (e.g. the production RWDT,
 /// [`crate::io::watchdog`]).
 pub struct SystemResources<'a> {
-    pub sw_int: SoftwareInterruptControl<'a>,
+    pub sw_int: SoftwareInterrupts<'a>,
     pub timer0_0: AnyTimer<'a>,
     pub timer0_1: AnyTimer<'a>,
     pub timer1_0: AnyTimer<'a>,
@@ -53,4 +54,16 @@ pub struct SystemResources<'a> {
     pub cpu_ctrl: CPU_CTRL<'a>,
     /// RTC peripheral — hardware watchdog backstop, RTC time.
     pub lpwr: LPWR<'a>,
+}
+
+/// The chip's four `FROM_CPU_INTRn` singletons, grouped so [`SystemResources`]
+/// stays a list of subsystems rather than a flat pile of peripherals.
+///
+/// Handed to esp-rtos as-is: `esp_rtos::start` takes `intr0`, and
+/// `InterruptExecutor::new` (hence `run_app_core`) takes any of them.
+pub struct SoftwareInterrupts<'a> {
+    pub intr0: FROM_CPU_INTR0<'a>,
+    pub intr1: FROM_CPU_INTR1<'a>,
+    pub intr2: FROM_CPU_INTR2<'a>,
+    pub intr3: FROM_CPU_INTR3<'a>,
 }

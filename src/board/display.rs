@@ -9,7 +9,7 @@
 //! harmless after the hardware pulse.
 //!
 //! Generic over the [`Interface`]: works with a plain shared `Spi` bus device
-//! (the examples) as well as a descriptor-backed `SpiDmaBus` device
+//! (the examples) as well as a descriptor-backed `SpiDma` device
 //! ([`super::spi2`]).
 //!
 //! The panel is driven through [`M5Ili9342cRgb565`] rather than lcd-async's

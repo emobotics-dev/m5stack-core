@@ -57,7 +57,6 @@ use esp_hal::{
     dma::DmaRxBuf,
     dma_buffers,
     gpio::AnyPin,
-    interrupt::software::SoftwareInterruptControl,
     spi::{
         Mode,
         master::{Address, Command, Config as SpiConfig, DataMode, Spi as SpiMaster},
@@ -177,9 +176,8 @@ async fn main(spawner: Spawner) {
     // Take only what the probe needs, rather than `Board::split` — the probe
     // uses no on-board peripheral (no display, no I2C), just three free pads.
     let tg0 = TimerGroup::new(p.TIMG0);
-    let sw_int = SoftwareInterruptControl::new(p.SW_INTERRUPT);
     mem::init_heap(HeapProfile::Default);
-    esp_rtos::start(AnyTimer::from(tg0.timer0), sw_int.software_interrupt0);
+    esp_rtos::start(AnyTimer::from(tg0.timer0), p.FROM_CPU_INTR0);
     #[cfg(feature = "fire27")]
     let _console = shim::init_console(
         spawner,

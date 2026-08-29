@@ -50,7 +50,7 @@ use esp_hal::{
     dma_buffers,
     gpio::AnyPin,
     handler,
-    interrupt::{Priority, software::SoftwareInterruptControl},
+    interrupt::Priority,
     peripherals::{DMA, SPI2},
     spi::{
         Mode,
@@ -122,9 +122,8 @@ async fn main(_spawner: Spawner) {
     let p = board::init();
 
     let tg0 = TimerGroup::new(p.TIMG0);
-    let sw_int = SoftwareInterruptControl::new(p.SW_INTERRUPT);
     mem::init_heap(HeapProfile::Default);
-    esp_rtos::start(AnyTimer::from(tg0.timer0), sw_int.software_interrupt0);
+    esp_rtos::start(AnyTimer::from(tg0.timer0), p.FROM_CPU_INTR0);
     let _console = shim::init_console(_spawner, board::console_serial(p.USB_DEVICE));
 
     log::info!(

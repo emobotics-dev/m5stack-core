@@ -39,10 +39,9 @@
 use embedded_hal::digital::{ErrorType, OutputPin};
 use esp_hal::{
     Blocking,
-    dma::{AnyGdmaChannel, DmaChannelConvert},
+    dma::AhbGdmaChannel,
     gpio::AnyPin,
     i2c::master::{BusTimeout, Config as I2cConfig, I2c, SoftwareTimeout},
-    interrupt::software::SoftwareInterruptControl,
     peripherals::{BT, PCNT, Peripherals, RMT, USB_DEVICE, WIFI},
     spi::master::AnySpi,
     time::Rate,
@@ -51,8 +50,8 @@ use esp_hal::{
 
 use embassy_time::{Duration, Timer};
 
-use crate::board::SystemResources;
 use crate::board::spi2::Spi2Resources;
+use crate::board::{SoftwareInterrupts, SystemResources};
 use crate::driver::aw9523b::{Aw9523bDriver, Aw9523bResources};
 use crate::driver::axp2101::Axp2101Driver;
 use crate::io::shared_i2c::SharedI2cBus;
@@ -317,7 +316,7 @@ pub struct Board {
     pub spi3: AnySpi<'static>,
     /// GDMA channel for [`Self::spi3`] — any free channel works, this is just
     /// not the one `spi2` already owns (`DMA_CH0`).
-    pub spi3_dma: AnyGdmaChannel<'static>,
+    pub spi3_dma: AhbGdmaChannel<'static>,
     /// SK6812 LED bars data pin (M-Bus pin 23 → GPIO13 on CoreS3), driven over
     /// RMT ([`crate::driver::sk6812::Sk6812Driver`]). The M5GO bottom's 5 V LED
     /// rail is gated by the AW9523B — see `Aw9523bDriver::enable_bus_5v`.
@@ -336,7 +335,7 @@ impl Board {
     pub fn split(peripherals: Peripherals) -> Self {
         let spi2 = Spi2Resources {
             spi2: AnySpi::from(peripherals.SPI2),
-            spi2_dma: peripherals.DMA_CH0.degrade(),
+            spi2_dma: peripherals.DMA_CH0.into(),
             sck: AnyPin::from(peripherals.GPIO36),
             mosi: AnyPin::from(peripherals.GPIO37),
             miso_dc: AnyPin::from(peripherals.GPIO35),
@@ -367,7 +366,12 @@ impl Board {
         let tg0 = TimerGroup::new(peripherals.TIMG0);
         let tg1 = TimerGroup::new(peripherals.TIMG1);
         let system = SystemResources {
-            sw_int: SoftwareInterruptControl::new(peripherals.SW_INTERRUPT),
+            sw_int: SoftwareInterrupts {
+                intr0: peripherals.FROM_CPU_INTR0,
+                intr1: peripherals.FROM_CPU_INTR1,
+                intr2: peripherals.FROM_CPU_INTR2,
+                intr3: peripherals.FROM_CPU_INTR3,
+            },
             timer0_0: AnyTimer::from(tg0.timer0),
             timer0_1: AnyTimer::from(tg0.timer1),
             timer1_0: AnyTimer::from(tg1.timer0),
@@ -385,7 +389,7 @@ impl Board {
             rmt: peripherals.RMT,
             pcnt: peripherals.PCNT,
             spi3: AnySpi::from(peripherals.SPI3),
-            spi3_dma: peripherals.DMA_CH1.degrade(),
+            spi3_dma: peripherals.DMA_CH1.into(),
             sk6812: AnyPin::from(peripherals.GPIO13),
             psram: peripherals.PSRAM,
             m5bus: M5Bus {

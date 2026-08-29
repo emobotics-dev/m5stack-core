@@ -12,7 +12,7 @@ extern crate alloc;
 
 use embassy_executor::SendSpawner;
 use esp_hal::interrupt::Priority;
-use esp_hal::interrupt::software::SoftwareInterrupt;
+use esp_hal::interrupt::software::Instance as SoftwareInterruptInstance;
 use esp_hal::peripherals::CPU_CTRL;
 use esp_hal::system::{AppCoreGuard, Cpu, CpuControl, Stack};
 use esp_rtos::embassy::InterruptExecutor;
@@ -30,11 +30,11 @@ use esp_rtos::embassy::InterruptExecutor;
 /// Call from the PRO core (main). The returned [`AppCoreGuard`] must be kept
 /// alive for the program's lifetime — dropping it stops the APP core.
 ///
-/// `sw_int` is one of `SystemResources::sw_int.software_interruptN`; `stack` is
-/// a `&'static mut Stack<N>` the caller allocates (e.g. `mk_static!`/`StaticCell`).
+/// `sw_int` is one of `SystemResources::sw_int.intrN`; `stack` is a
+/// `&'static mut Stack<N>` the caller allocates (e.g. `mk_static!`/`StaticCell`).
 pub fn run_app_core<const N: usize, const SWI: u8, F>(
     cpu_ctrl: CPU_CTRL<'static>,
-    sw_int: SoftwareInterrupt<'static, SWI>,
+    sw_int: impl SoftwareInterruptInstance<SWI> + 'static,
     stack: &'static mut Stack<N>,
     prio: Priority,
     init: F,

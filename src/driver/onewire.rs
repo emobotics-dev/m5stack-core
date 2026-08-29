@@ -6,7 +6,7 @@
 //! MIT OR Apache-2.0 (its `LICENSE-MIT` reads "Copyright 2021 esp-rs").
 //! Original authorship and copyright are retained, with thanks to the author.
 //!
-//! Adapted for in-tree use: updated for the esp-hal 1.1 RMT API, and the
+//! Adapted for in-tree use: updated for the esp-hal 1.x RMT API, and the
 //! const-generic `exchange_bits` reworked to a slice form (dropping the
 //! `generic_const_exprs` nightly feature) — modified from the original.
 
