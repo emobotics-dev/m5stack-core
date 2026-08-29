@@ -65,6 +65,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Releasing is blocked upstream while this stack is in use.** `esp-radio` is
+  non-optional and **no published esp-radio accepts esp-hal 1.2** — the newest,
+  `1.0.0-beta.0`, requires `esp-hal ~1.1.0` — so `cargo package` cannot resolve
+  the stock graph. Local and example builds are unaffected (`[patch]` supplies
+  the fork). Making esp-radio optional does not help: cargo resolves optional
+  dependencies into the lockfile regardless. A release waits on esp-radio, which
+  is also a good moment to wait for a stable esp-hal 1.2.0 rather than an `-rc`.
+
 - **Ported to the esp-hal 1.2 stack** — `esp-hal` `=1.2.0-rc.0`, `esp-radio`
   `=1.0.0-beta.0`, `esp-sync` `=0.3.0`, `esp-alloc` `=0.11.0`, `esp-rtos`
   `=0.4.0`, `esp-bootloader-esp-idf` `=0.6.0`, `esp-rom-sys` `=0.1.5`; the fork

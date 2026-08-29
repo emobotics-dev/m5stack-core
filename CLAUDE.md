@@ -5,6 +5,24 @@ This file captures the non-obvious constraints; see `README.md` for the API tour
 
 ## The publish gate (most important invariant)
 
+> **Publishing is BLOCKED on the esp-hal 1.2 stack, upstream, and no change
+> here can unblock it.** `esp-radio` is a non-optional dependency, and **no
+> published esp-radio accepts esp-hal 1.2**: the newest, `1.0.0-beta.0`,
+> requires `esp-hal ~1.1.0`. So `cargo package` cannot resolve the stock graph,
+> and part 1 of the gate fails by construction.
+>
+> This is not a defect in this crate and there is no workaround: making
+> esp-radio `optional` does **not** help, because cargo resolves optional
+> dependencies into the lockfile anyway (tried, measured, reverted). Local and
+> example builds are unaffected — `[patch]` gives them the fork, whose esp-radio
+> does track 1.2.
+>
+> A release therefore waits for an esp-radio that names esp-hal 1.2. Re-check
+> **esp-radio**, not esp-hal — the same crate that gated `trouble-host` before
+> it. Depending on a `-rc` pre-release is its own reason to wait for stable
+> 1.2.0 regardless.
+
+
 `m5stack-core` publishes to crates.io. The **library** (`src/`, `[dependencies]`)
 must therefore resolve **entirely from crates.io** — no `git =` / `path =` deps.
 
