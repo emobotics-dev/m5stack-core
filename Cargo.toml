@@ -170,12 +170,20 @@ esp-bootloader-esp-idf = { version = "=0.6.0", optional = true }
 # InterruptExecutor. Stock for publish, patched to the fork below for local
 # builds so it unifies with the examples' copy.
 esp-rtos             = { version = "=0.4.0", optional = true, features = ["embassy"] }
-# Pinned (and referenced via `use esp_rom_sys as _` in lib.rs so it survives
-# `cargo package`): esp-hal calls APIs added in point releases — 1.1.0 wanted
-# `init_syscall_table` from 0.1.4 — while still constraining only to ~0.1, so a
-# stock resolve can drift below what it compiles against. Held at the version
-# the 1.2 stack is built against.
-esp-rom-sys         = { version = "=0.1.5" }
+# A FLOOR, not a pin, and the difference is the whole point (referenced via
+# `use esp_rom_sys as _` in lib.rs so it survives `cargo package`).
+#
+# esp-hal calls APIs added in point releases — 1.1.0 wanted `init_syscall_table`
+# from 0.1.4 — while constraining only `~0.1`, so a bare resolve can drift below
+# what it compiles against. Hence a floor.
+#
+# It must not be an `=` pin, because the two graphs disagree on the exact
+# version and both have to resolve: published `esp-radio 1.0.0-beta.0` requires
+# `esp-rom-sys =0.1.4`, while the fork ships 0.1.5. `=0.1.5` builds locally —
+# `[patch]` hides the clash — and is UNRESOLVABLE for a registry consumer, which
+# only `cargo package` reveals. A floor satisfies both: stock takes the 0.1.4
+# esp-radio demands, local takes the fork's 0.1.5.
+esp-rom-sys         = { version = ">=0.1.4, <0.2" }
 
 # embedded-hal family
 embedded-hal        = "1.0.0"
