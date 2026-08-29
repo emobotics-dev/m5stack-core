@@ -250,28 +250,28 @@ impl PpsDriver {
         let cmd = WriteCommand::SetCurrent(current);
         debug!("set current {}, sending command: {:?}", current, cmd);
         let mut bus = self.i2c.lock().await;
-        cmd.send_async(&mut *bus, self.address).await?;
+        cmd.send_async(&mut bus, self.address).await?;
         Ok(self)
     }
 
     pub async fn set_voltage(&mut self, voltage: f32) -> Result<&mut Self, PpsError> {
         let cmd = WriteCommand::SetVoltage(voltage);
         let mut bus = self.i2c.lock().await;
-        cmd.send_async(&mut *bus, self.address).await?;
+        cmd.send_async(&mut bus, self.address).await?;
         Ok(self)
     }
 
     pub async fn enable(&mut self, enabled: bool) -> Result<&mut Self, PpsError> {
         let cmd = WriteCommand::ModuleEnable(enabled);
         let mut bus = self.i2c.lock().await;
-        cmd.send_async(&mut *bus, self.address).await?;
+        cmd.send_async(&mut bus, self.address).await?;
         Ok(self)
     }
 
     pub async fn get_running_mode(&mut self) -> Result<PpsRunningMode, PpsError> {
         let mut bus = self.i2c.lock().await;
         match ReadCommand::GetRunningMode
-            .receive_async(&mut *bus, self.address)
+            .receive_async(&mut bus, self.address)
             .await?
         {
             ReadResult::RunningMode(mode) => Ok(mode),
@@ -282,7 +282,7 @@ impl PpsDriver {
     pub async fn get_voltage(&mut self) -> Result<f32, PpsError> {
         let mut bus = self.i2c.lock().await;
         match ReadCommand::ReadbackVoltage
-            .receive_async(&mut *bus, self.address)
+            .receive_async(&mut bus, self.address)
             .await?
         {
             ReadResult::ReadbackVoltage(voltage) => Ok(voltage),
@@ -293,7 +293,7 @@ impl PpsDriver {
     pub async fn get_current(&mut self) -> Result<f32, PpsError> {
         let mut bus = self.i2c.lock().await;
         match ReadCommand::ReadbackCurrent
-            .receive_async(&mut *bus, self.address)
+            .receive_async(&mut bus, self.address)
             .await?
         {
             ReadResult::ReadbackCurrent(current) => Ok(current),
@@ -304,7 +304,7 @@ impl PpsDriver {
     pub async fn get_temperature(&mut self) -> Result<f32, PpsError> {
         let mut bus = self.i2c.lock().await;
         match ReadCommand::GetTemperature
-            .receive_async(&mut *bus, self.address)
+            .receive_async(&mut bus, self.address)
             .await?
         {
             ReadResult::Temperature(temp) => Ok(temp),
@@ -315,7 +315,7 @@ impl PpsDriver {
     pub async fn get_input_voltage(&mut self) -> Result<f32, PpsError> {
         let mut bus = self.i2c.lock().await;
         match ReadCommand::GetInputVoltage
-            .receive_async(&mut *bus, self.address)
+            .receive_async(&mut bus, self.address)
             .await?
         {
             ReadResult::InputVoltage(voltage) => Ok(voltage),
@@ -327,7 +327,7 @@ impl PpsDriver {
     pub async fn get_module_id(&mut self) -> Result<u16, PpsError> {
         let mut bus = self.i2c.lock().await;
         match ReadCommand::ModuleId
-            .receive_async(&mut *bus, self.address)
+            .receive_async(&mut bus, self.address)
             .await?
         {
             ReadResult::ModuleId(id) => Ok(id),
