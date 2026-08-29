@@ -71,6 +71,77 @@ Everything else a board needs — which port, which baud, how to reset it, what 
 flash it with — is in `hil.toml` and not here, so the scripts stay identical
 across rigs.
 
+## `hil-smoke.sh` — a curated set, on both boards, that asserts
+
+The everyday scripts run **one** example. This runs a chosen **set**, on both
+boards, and reports pass/fail per case.
+
+```sh
+tools/hil-smoke.sh                    # the `core` set, both boards
+tools/hil-smoke.sh cores3             # one board
+tools/hil-smoke.sh --set ui fire27    # a different set, one board
+tools/hil-smoke.sh --set all
+```
+
+| set | cases | needs |
+|---|---|---|
+| `core` | `display`, `greyscale`, `i2c_scan`, `psram_split`, `multicore` | nothing |
+| `ui` | `lvgl` | — (pays the LVGL C build) |
+| `wifi` | `wifi_sta` | `WIFI_SSID` / `WIFI_PASSWORD` exported |
+| `all` | all of the above | the above |
+
+**A case passes because the board said so.** Each row names a line the board
+must print, which is handed to the harness as `--until` — and the harness fails
+the run when that line never arrives. So the pass condition is a working
+subsystem emitting its own evidence, not `espflash` returning 0.
+
+That is the whole design, and it is why the lines were chosen with care:
+
+- `[psram] PASS (idle)` is emitted **only** on success — the example prints
+  `FAIL` in that slot otherwise — and it **repeats**, so no timing question can
+  make it flaky. Prefer a repeating line for exactly that reason; the one-shot
+  `[psram] RESULT: PASS` was the first choice and was worse on both counts.
+- `[APP core] tick` can only come from the second core, so it proves
+  `run_app_core` really started it — not merely that the binary linked.
+- `I2C scan 0x08..0x77:` proves the shared bus enumerated.
+- `input caps:` differs per board (`Keypad` on Fire27, `Pointer` on CoreS3), so
+  it also proves the right board ran the right image.
+
+A case whose line a *dead* board could still print is worse than no case. Apply
+that test before adding a row.
+
+### Why each case is two runs
+
+Asking the harness for the identity **costs the boot**: it resets, reads the
+identity, and only *then* opens the capture window — so a line the board printed
+before that read finished is never inside the window.
+
+A CoreS3 hides this behind ~1 s of USB enumeration. A Fire27 is talking at
+0.0 s and loses `input caps:` every time. Measured, not deduced: the first
+version of this script ran one pass per case and reported **three false failures
+on Fire27** while passing all five of the same cases on CoreS3.
+
+So a case settles the image first (`--ensure-image`, flashing only on a
+mismatch), then observes a clean boot with `DEMO_ENSURE=0`, where the harness's
+unconditional reset puts the whole boot inside the window. The panel video is
+recorded around the observing run, which is the one worth watching.
+
+The lesson generalises: **a green run on one board is not evidence for the
+other.** The boards differ in when they start talking, and that alone decides
+whether a boot-time assertion is observable.
+
+The set table is data — `set | boards | example | seconds | extra features |
+line`. Adding a case is a line, not a code change; a case needing a gated
+example names its feature in the fifth field, because `required-features` can
+only gate an example and never enable anything.
+
+Every case leaves its own transcript and panel video under `work/hil/`, so a
+failure is diagnosable afterwards rather than only reproducible. That is a lot
+of video for a full set — `PANEL_VIDEO=0` turns it off.
+
+The boards are locked independently, so a full run holds each only for its own
+cases. The **phone has no lock**, so do not run two sets at once.
+
 ## `panel-video.sh` — what the screen actually did
 
 The bench phone's camera watches the boards' displays. This records it.

@@ -84,7 +84,30 @@ hil.toml`.
 tools/cores3-run.sh display 20            # build, ensure the image, capture
 tools/fire27-run.sh m5go 20               # the same, other board
 tools/hil.sh --board cores3 --read-identity
+tools/hil-smoke.sh                        # a curated set, both boards, asserted
 ```
+
+**`tools/hil-smoke.sh` is the regression pass** — `display`, `greyscale`,
+`i2c_scan`, `psram_split` and `multicore` on both boards, each asserting a line
+the board must print (`--set ui` adds lvgl, `--set wifi` needs `WIFI_SSID`).
+Run it after touching anything board-level; a case passes because the board
+emitted its own evidence, not because flashing returned 0.
+
+Two traps it encodes, both measured rather than reasoned:
+
+- **A case is two runs.** Asking for the identity costs the boot — the harness
+  resets, reads the identity, and only *then* opens the capture window, so a
+  boot-once line printed before that read is never inside it. A Fire27 is
+  talking at 0.0 s and loses `input caps:` every time; a CoreS3 hides it behind
+  ~1 s of USB enumeration. So: settle the image, then observe a clean boot with
+  `DEMO_ENSURE=0`.
+- **Green on one board is not evidence for the other.** The first version of
+  that set passed 5/5 on CoreS3 and reported 3 false failures on Fire27, purely
+  because of when each board starts talking.
+
+Prefer an assertion line the example **repeats** — `[psram] PASS (idle)` over
+the one-shot `[psram] RESULT: PASS` — and one only a working subsystem can
+emit. A line a dead board could still print is worse than no case.
 
 **The board lock is machine-wide and the kernel owns it.** A run `flock`s
 `/worktrees/m5stack-hil-locks/<board>.lock` (override with `--lock-dir` /

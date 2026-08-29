@@ -35,6 +35,7 @@
 #   HIL_RIG        rig name in hil.toml              (default: its default_rig)
 #   DEMO_FEATURES  cargo features for the example build (default: ex-<kind>)
 #   PANEL_VIDEO    0 to skip recording the panel     (default: record)
+#   DEMO_ENSURE    0 to skip --ensure-image          (default: ensure)
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -114,7 +115,22 @@ trap 'stop_video; exit 130' INT
 trap 'stop_video; exit 143' TERM
 trap stop_video EXIT
 
+# `DEMO_ENSURE=0` drops `--ensure-image`, leaving reset + capture.
+#
+# It exists because asking for the identity COSTS the boot: the harness resets,
+# reads the identity, and only then opens the capture window — so a line the
+# board printed before that read finished is never inside the window. On a
+# CoreS3 ~1 s of USB enumeration hides this; on a Fire27, which is talking at
+# 0.0 s, a boot-once line like `input caps:` is missed every time.
+#
+# So a run that must ASSERT a boot line is two runs: settle the image in the
+# default mode, then observe a clean boot in this one. `tools/hil-smoke.sh`
+# does exactly that. The harness resets unconditionally, so the capture here
+# always starts from a fresh boot.
+ENSURE=(--ensure-image "$root/target/$TARGET/release/examples/$BIN")
+[ "${DEMO_ENSURE:-1}" != "0" ] || ENSURE=()
+
 "$root/tools/hil.sh" \
     --board "$BOARD" ${HIL_RIG:+--rig "$HIL_RIG"} \
-    --ensure-image "$root/target/$TARGET/release/examples/$BIN" \
+    "${ENSURE[@]}" \
     --capture "$SECS" "$@"
