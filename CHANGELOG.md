@@ -55,7 +55,52 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   29.0.6 the two kill each other's servers, which would break the existing
   `phone-camera` flow mid-capture.
 
+### Removed
+
+- **The CoreS3 `esp32s3 = "=0.35.2"` consumer pin is gone from the README**
+  (#95). It worked around esp-hal 1.1.x calling PAC names that `esp32s3` 0.35.3
+  had renamed; esp-hal 1.2 adopts the new names and requires `^0.36`, so the pin
+  no longer helps — it now *breaks* a consumer, being unsatisfiable against the
+  PAC this crate resolves.
+
 ### Changed
+
+- **Ported to the esp-hal 1.2 stack** — `esp-hal` `=1.2.0-rc.0`, `esp-radio`
+  `=1.0.0-beta.0`, `esp-sync` `=0.3.0`, `esp-alloc` `=0.11.0`, `esp-rtos`
+  `=0.4.0`, `esp-bootloader-esp-idf` `=0.6.0`, `esp-rom-sys` `=0.1.5`; the fork
+  used for local/example builds moves to `local-main`. Breaking for consumers,
+  in four places:
+
+  - **`SystemResources::sw_int` is a `board::SoftwareInterrupts`**, holding the
+    four `FROM_CPU_INTRn` singletons as `intr0`..`intr3`. esp-hal removed
+    `SoftwareInterruptControl`; `esp_rtos::start` and `InterruptExecutor::new`
+    now take the peripheral singleton directly, so
+    `board.system.sw_int.software_interrupt0` becomes
+    `board.system.sw_int.intr0`. `board::run_app_core` takes the singleton too.
+  - **`wifi::StaCredentials` drops `password`**, and `auth` is now an
+    `AuthenticationMethodConfig`, which carries the pre-shared key in the
+    variant that uses one. esp-radio 1.0 pairs the two, so an `Open` network can
+    no longer be handed a password by mistake. `Password` is re-exported for
+    building it; the SSID is still a `&str`, converted and length-checked on the
+    way in.
+  - **`wifi::WifiError` gains `StationTaken`.** The station interface is a
+    singleton in esp-radio 1.0, so `into_sta` claims it and reports the clash
+    rather than panicking. It is claimed there rather than in `Wifi::new`, so a
+    scan-only build never holds it.
+  - **`board::spi2::SpiBusType` is now `SpiDma`**, esp-hal having merged
+    `SpiDmaBus` into it. The erased DMA channel types also lost their `Any`
+    prefix (`AnySpiDmaChannel` → `SpiDmaChannel`), and the ESP32-S3's is now
+    `AhbGdmaChannel` — named for the bus, since 1.2 adds an AXI GDMA alongside.
+
+  MSRV is unchanged at **1.96**, still above the esp-hal family's own (now
+  1.95). No behavioural change is intended on either board.
+
+- **`trouble-host` moves to 0.7**, releasing a hold that was never about
+  trouble-host: it needs bt-hci 0.9, and the fork's `esp-radio` now links 0.9
+  where 0.18 linked 0.8. The BSP exposes only the controller and names no
+  bt-hci type itself, so this reaches the examples alone. Note the *published*
+  `esp-radio 1.0.0-beta.0` still declares `bt-hci ^0.8` — the pairing documented
+  here is the fork's.
 
 - **HIL: the board lock is an `flock(2)` on a machine-wide path** (#96). It was
   a lockfile holding a pid, kept under `--out` — which is per-checkout, so two
