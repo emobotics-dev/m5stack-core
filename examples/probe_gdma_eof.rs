@@ -191,7 +191,7 @@ async fn main(_spawner: Spawner) {
             for i in 0..ITERS_PER_COMBO {
                 rx.as_mut_slice()[..len].fill(0xEE);
                 rx.set_length(len);
-                match spi_dma.read(len, rx) {
+                match spi_dma.read_buffer(len, rx) {
                     Ok(xfer) => {
                         let (s, r) = xfer.wait();
                         spi_dma = s;

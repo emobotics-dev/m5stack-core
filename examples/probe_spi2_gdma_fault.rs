@@ -209,7 +209,7 @@ async fn run_round(round: u32) {
     );
     drain().await;
 
-    let xfer = match spi_dma.write(TX_LEN, tx) {
+    let xfer = match spi_dma.write_buffer(TX_LEN, tx) {
         Ok(x) => x,
         Err((e, _s, _t)) => {
             log::error!("round {round}: write start failed: {e:?}");
