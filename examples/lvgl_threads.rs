@@ -44,7 +44,7 @@ use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Timer};
-use oxivgl::display::LvglBuffers;
+use oxivgl::display::{Buffers, LvglBuffers};
 use oxivgl::flush_pipeline::{SemaphoreFlushSync, flush_frame_buffer, set_flush_sync};
 use oxivgl::view::{NavAction, RenderConfig, Ui, View};
 use oxivgl::widgets::{Align, Arc, Label, Obj, WidgetError};
@@ -127,29 +127,28 @@ async fn app_task() -> ! {
 // --- thread entries: each runs an executor and never returns ---------------
 
 #[embassy_executor::task]
-async fn render_task() -> ! {
+async fn flush_task() -> ! {
+    flush_frame_buffer(DISPLAY.receive().await).await
+}
+
+/// The render loop IS the thread body — no executor, no task.
+///
+/// `Ui::run` blocks (it `block_on`s the inter-frame wait itself), so there is
+/// nothing for an executor to interleave: one task that never yields is just a
+/// thread with extra machinery. Running it as an embassy task would also be a
+/// trap, because the same call on a *shared* executor would park every other
+/// task on it.
+extern "C" fn render_thread(_: *mut c_void) {
     static mut BUFS: LvglBuffers<{ LVGL_BUF_BYTES }> = LvglBuffers::new();
     // SAFETY: touched only here, before this thread takes sole ownership of
     // LVGL for the rest of the program.
     let bufs = unsafe { &mut *core::ptr::addr_of_mut!(BUFS) };
 
     // `Ui::init` must run on this thread: every later LVGL call happens here.
-    Ui::init(SCREEN_W.into(), SCREEN_H.into(), bufs)
-        .run(
-            Sweep::default(),
-            RenderConfig::default().with_target_fps(TARGET_FPS),
-        )
-        .await
-}
-
-#[embassy_executor::task]
-async fn flush_task() -> ! {
-    flush_frame_buffer(DISPLAY.receive().await).await
-}
-
-extern "C" fn render_thread(_: *mut c_void) {
-    let exec = make_static!(esp_rtos::embassy::Executor::new());
-    exec.run(|s| s.spawn(render_task().expect("spawn render")))
+    Ui::init(SCREEN_W.into(), SCREEN_H.into(), Buffers::partial(bufs)).run(
+        Sweep::default(),
+        RenderConfig::default().with_target_fps(TARGET_FPS),
+    )
 }
 
 extern "C" fn flush_thread(_: *mut c_void) {
@@ -177,7 +176,8 @@ async fn main(spawner: Spawner) {
     sched::raise_app_executor();
 
     // (3) Threads, at the flush > render rungs of the ladder.
-    // SAFETY: both entries run an executor and never return.
+    // SAFETY: neither entry returns — flush runs an executor forever, render
+    // is the blocking LVGL loop itself.
     unsafe {
         sched::spawn(
             "ui-flush",

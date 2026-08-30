@@ -9,11 +9,19 @@
 //! and input adapter live in `common::ui`, so this `main` only wires them. Build
 //! with `--features lvgl`.
 //!
-//! Render and flush share one executor here, which is the arrangement #63 was
-//! filed against: it holds ~30 fps but makes everything else on that executor
-//! wait milliseconds for a panel transfer. Kept as the input/widget demo it
-//! always was — for the pipeline a real application should use, see
-//! `docs/lvgl-render-pipeline.md` and `lvgl_threads.rs`.
+//! LVGL runs on its own **render thread**, never on an embassy task: oxivgl's
+//! `run_app_*` entry points block (they `block_on` the inter-frame wait
+//! internally), so awaiting one on a shared executor would park that executor
+//! for the life of the program and starve everything else on it — here the
+//! input, touch and heap-stats tasks. `main` therefore spawns the thread and
+//! parks on `pending()`, which is the shape oxivgl's own harness documents.
+//!
+//! What still separates this from `lvgl_threads.rs` is the **flush**: that one
+//! gives flush its own thread, this one leaves it on a high-priority interrupt
+//! executor. Both keep LVGL single-threaded; they differ in where the panel
+//! transfer waits. For the pipeline a real application should copy, and the
+//! reasoning behind the priority ladder, see `docs/lvgl-render-pipeline.md`
+//! and `lvgl_threads.rs`.
 #![no_std]
 #![no_main]
 #![feature(impl_trait_in_assoc_type)]
@@ -23,7 +31,10 @@
 mod common;
 mod view;
 
+use core::ffi::c_void;
+
 use crate::common::board;
+use crate::common::sched;
 use crate::common::ui::{self, DisplayDriver, LVGL_BUF_BYTES, SCREEN_H, SCREEN_W};
 use crate::view::MenuView;
 use embassy_executor::Spawner;
@@ -112,9 +123,34 @@ async fn main(spawner: Spawner) {
     #[cfg(feature = "cores3")]
     spawner.spawn(ui::input::touch_poll_task(i2c).expect("spawn touch poll task"));
 
+    // Put the app executor above the render thread. `#[esp_rtos::main]` starts
+    // at priority 0 — the lowest — so without this the UI would outrank the
+    // input and touch tasks it exists to serve.
+    sched::raise_app_executor();
+
+    // SAFETY: `render_thread` never returns.
+    unsafe {
+        sched::spawn(
+            "ui-render",
+            render_thread,
+            sched::PRIO_RENDER,
+            sched::RENDER_STACK,
+            sched::RENDER_CORE,
+        )
+    };
+
+    // Park, do not run the UI here. The render entry point blocks, so awaiting
+    // it on this executor would stop the input, touch and heap-stats tasks
+    // spawned above — silently, since the picture would keep updating.
+    core::future::pending::<()>().await
+}
+
+/// Render-thread entry. Never returns: `Ui::init` and every later LVGL call,
+/// `lv_timer_handler` included, happen on this thread and nowhere else.
+extern "C" fn render_thread(_: *mut c_void) {
     static mut LVGL_BUFS: LvglBuffers<{ LVGL_BUF_BYTES }> = LvglBuffers::new();
-    // SAFETY: `LVGL_BUFS` is touched only here, before the single-threaded LVGL
-    // render loop takes exclusive ownership of it for the rest of the program.
+    // SAFETY: touched only here, before this thread takes sole ownership of
+    // LVGL for the rest of the program.
     let bufs = unsafe { &mut *core::ptr::addr_of_mut!(LVGL_BUFS) };
 
     // Event-mode keypad render loop (reads the keypad the moment a key is posted,
@@ -129,5 +165,4 @@ async fn main(spawner: Spawner) {
         &ui::input::KEYPAD,
         ui::input::wake,
     )
-    .await
 }
