@@ -7,6 +7,7 @@
 #   tools/hil-smoke.sh                    # the `core` set, both boards
 #   tools/hil-smoke.sh cores3             # one board
 #   tools/hil-smoke.sh --set ui fire27    # a different set, one board
+#   tools/hil-smoke.sh --set pair         # both boards at once: AP + station
 #   tools/hil-smoke.sh --set all
 #
 # Each case names a line the board must print. That line becomes the harness's
@@ -78,11 +79,18 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$BOARDS" ] || BOARDS="cores3 fire27"
 
-if [ "$SET" = wifi ] || [ "$SET" = all ]; then
+if [ "$SET" = wifi ]; then
     if [ -z "${WIFI_SSID:-}" ]; then
         echo "$0: the wifi set needs WIFI_SSID (and usually WIFI_PASSWORD) exported" >&2
         exit 2
     fi
+fi
+
+# The `pair` set is not a table case. It runs BOTH boards at once — CoreS3 as an
+# access point, Fire27 as a station joining it — so neither can pass alone, and
+# the one-board-at-a-time engine below cannot express it. Delegate.
+if [ "$SET" = pair ]; then
+    exec "$root/tools/hil-wifi-pair.sh"
 fi
 
 # One case = two runs, and the split is not incidental.
@@ -136,6 +144,20 @@ FAIL  $board  $example   (never printed: $until)"
 $CASES
 EOF
 done
+
+# `all` includes the two-board pair, which the table cannot hold.
+if [ "$SET" = all ]; then
+    echo
+    if "$root/tools/hil-wifi-pair.sh"; then
+        results="$results
+PASS  cores3+fire27  wifi_pair"
+        pass=$((pass + 1))
+    else
+        results="$results
+FAIL  cores3+fire27  wifi_pair"
+        fail=$((fail + 1))
+    fi
+fi
 
 echo
 echo "=== hil-smoke: set '$SET' on:$BOARDS ==="

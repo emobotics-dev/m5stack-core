@@ -106,7 +106,7 @@ buttons = ["dep:async-button", "dep:embassy-time-04"]
 ble      = ["esp-radio/ble"]                                  # driver::radio::ble (BleRadio → BleConnector)
 wifi     = ["esp-radio/wifi"]                                 # driver::radio::wifi (controller + scan)
 wifi-sta = ["wifi", "dep:embassy-net"] # STA + DHCP embassy_net::Stack
-wifi-ap  = ["wifi", "dep:embassy-net"] # reserved for AP mode (not yet implemented)
+wifi-ap  = ["wifi"]                       # driver::radio::wifi::ApRadio (soft-AP, link layer)
 coex     = ["esp-radio/coex", "wifi", "ble"]                  # software WiFi/BLE coexistence (extra RAM)
 
 # --- Example-only (`ex-*`) — never enable these in an application ------------
@@ -145,6 +145,9 @@ ex-sd        = []
 ex-coex      = ["coex"]
 ex-multicore = ["multicore"]
 ex-probes    = []
+# Two-board WiFi pair (examples/wifi_pair.rs): AP on one target, STA on the
+# other. Needs both modes because one source builds both roles.
+ex-wifi-pair = ["wifi-ap", "wifi-sta"]
 # Scheduling variants of the lvgl_sched harness (#63) — see docs/lvgl-ui-performance.md.
 ex-ui-thread       = []
 ex-ui-flush-thread = ["ex-ui-thread"]
@@ -302,6 +305,11 @@ path = "examples/m5go.rs"
 [[example]]
 name = "wifi_sta"
 path = "examples/wifi_sta.rs"
+
+[[example]]
+name = "wifi_pair"
+path = "examples/wifi_pair.rs"
+required-features = ["ex-wifi-pair"]
 
 [[example]]
 name = "psram_split"

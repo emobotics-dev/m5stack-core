@@ -87,8 +87,36 @@ tools/hil-smoke.sh --set all
 |---|---|---|
 | `core` | `display`, `greyscale`, `i2c_scan`, `psram_split`, `multicore`, `lvgl_threads` | nothing |
 | `ui` | `lvgl` | — |
+| `pair` | `wifi_pair` on **both boards at once** | nothing |
 | `wifi` | `wifi_sta` | `WIFI_SSID` / `WIFI_PASSWORD` exported |
 | `all` | all of the above | the above |
+
+### `--set pair` — the two boards test each other's radio
+
+`tools/hil-wifi-pair.sh` (which `--set pair` calls, and `--set all` includes)
+runs `examples/wifi_pair.rs` on **both** targets simultaneously: CoreS3 beacons
+a soft-AP, Fire27 joins it.
+
+| board | role | must print |
+|---|---|---|
+| CoreS3 | AP | `wifi-pair: station joined <mac>` |
+| Fire27 | STA | `wifi-pair: associated with <ssid>` |
+
+**Neither line can appear without the other board doing its half** — the AP only
+reports a join if a station actually associated, and the station only reports a
+link if something was beaconing. That mutual dependency is the whole design, and
+it is why this is the one WiFi case that needs no external network and no
+credentials compiled in.
+
+It is not a row in the table above, because that engine runs one board at a time
+and this needs them concurrent. Images are settled one at a time (flashing is
+what saturates USB), then both boards are observed at once. No panel video:
+neither role touches the display, and the bench phone has no lock, so two
+recorders would collide.
+
+The link is as far as it goes. Giving the station an address would need a DHCP
+*server* on the AP, which `embassy-net` does not provide, so the station takes a
+static address instead of waiting on a lease nothing will answer.
 
 `lvgl_threads` is in the **default** set, not behind `--set ui`, because the
 threaded render pipeline is the pattern applications are built on: a render

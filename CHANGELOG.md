@@ -46,6 +46,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Soft-AP support: `wifi::Wifi::into_ap`** behind the `wifi-ap` feature, which
+  was previously reserved and unimplemented. Returns an `ApRadio` that reports
+  stations joining and leaving (`ApSettings`, `EventInfo`, `ConnectedInfo`). It
+  stops at the WiFi link deliberately — handing out addresses needs a DHCP
+  *server*, which `embassy-net` does not provide — and exposes `interface()` for
+  an application that wants to put a static-addressed stack on it.
+
+- **`examples/wifi_pair.rs` — the two boards test each other's radio.** CoreS3
+  beacons a soft-AP; Fire27 joins it; each prints the other's identity. Neither
+  side's line can appear unless the other did its half, so it needs no external
+  network and no credentials compiled in. `tools/hil-wifi-pair.sh` runs both
+  boards concurrently and `tools/hil-smoke.sh --set pair` calls it.
+
+  This is what finally exercises the esp-radio 1.0 rewrite on hardware —
+  `Config::Station` vs `Config::AccessPoint`, `AuthenticationMethodConfig`,
+  `Ssid`/`Password`, and both `Interface` singletons — which had been
+  compile-verified only.
+
+- Station association is now logged (`WiFi associated: …`). The failure path
+  already warned, so success was the one outcome that left no trace, and it is
+  the one a bring-up test wants to assert on.
+
+
 - `examples/greyscale.rs` — a labelled checkerboard of all 32 neutral greys the
   RGB565 pipeline can express, for judging a panel's tone response by eye.
 - README and `board::display` docs now state what an app must do for correct

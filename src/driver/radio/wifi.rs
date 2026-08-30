@@ -12,12 +12,18 @@
 //!   while associated is routed through [`WifiControl::scan`] — there is never
 //!   more than one owner of the controller.
 //!
+//! - **`wifi-ap` feature** — [`Wifi::into_ap`]: brings the radio up as a soft-AP
+//!   and returns an [`ApRadio`] that reports stations joining and leaving. It
+//!   stops at the WiFi link on purpose — handing out addresses needs a DHCP
+//!   *server*, which `embassy-net` does not provide.
+//!
 //! ## Mode roadmap
 //!
-//! Only station (STA) is wired today. The actor in [`wifi_task`] is the single
-//! controller owner, so AP mode (`wifi-ap`) slots in as an `into_ap` constructor
-//! plus a `Config::AccessPoint`; ESP-NOW / sniffer / CSI are separate esp-radio
-//! features layered the same way.
+//! Station and access point are wired. ESP-NOW / sniffer / CSI are separate
+//! esp-radio features that layer on the same way. AP+STA at once
+//! (`Config::AccessPointStation`) is the one combination still missing, and it
+//! needs the [`wifi_task`] actor to own both halves rather than just the
+//! station.
 //!
 //! ## Variant differences (Fire27 / ESP32 vs CoreS3 / ESP32-S3)
 //!
@@ -36,7 +42,8 @@ use esp_radio::wifi::{ControllerConfig, WifiController, scan::ScanConfig};
 use thiserror_no_std::Error;
 
 pub use esp_radio::wifi::{
-    AuthenticationMethod, AuthenticationMethodConfig, Password, ap::AccessPointInfo,
+    AuthenticationMethod, AuthenticationMethodConfig, Password,
+    ap::{AccessPointInfo, ConnectedInfo, DisconnectedInfo, EventInfo},
 };
 
 /// Scan results, capped at 16 access points.
@@ -51,6 +58,9 @@ pub enum WifiError {
     /// The station interface is a process-wide singleton and is already held.
     #[error("WiFi station interface already taken")]
     StationTaken,
+    /// The access-point interface is a process-wide singleton and is already held.
+    #[error("WiFi access point interface already taken")]
+    AccessPointTaken,
 }
 
 /// Low-level WiFi handle: owns the controller.
@@ -102,6 +112,83 @@ fn to_scan_list(aps: impl IntoIterator<Item = AccessPointInfo>) -> ScanList {
         let _ = out.push(ap);
     }
     out
+}
+
+#[cfg(feature = "wifi-ap")]
+pub use ap::*;
+
+/// Soft-AP mode: bring the radio up as an access point other stations join.
+///
+/// Deliberately smaller than [`sta`]: an AP that hands out addresses needs a
+/// DHCP *server*, which `embassy-net` does not provide, so this layer stops at
+/// the WiFi link. That is the useful half for a bring-up or a two-board test —
+/// association is what proves the radio, and an application that wants IP can
+/// add a static-addressed `embassy_net::Stack` over [`ApRadio::interface`].
+#[cfg(feature = "wifi-ap")]
+mod ap {
+    use super::*;
+    use esp_radio::wifi::{Config, Interface, ap::AccessPointConfig};
+
+    /// Access-point settings for [`Wifi::into_ap`].
+    pub struct ApSettings<'a> {
+        /// Network SSID to advertise (at most 32 bytes).
+        pub ssid: &'a str,
+        /// Authentication method, carrying the pre-shared key where one applies.
+        /// Soft-AP rejects WEP, so `Open` or a WPA2 variant.
+        pub auth: AuthenticationMethodConfig,
+        /// 2.4 GHz channel to beacon on.
+        pub channel: u8,
+    }
+
+    /// A running access point: owns the controller and the AP interface.
+    pub struct ApRadio {
+        controller: WifiController<'static>,
+        interface: Interface,
+    }
+
+    impl Wifi {
+        /// Configure soft-AP mode and start beaconing.
+        ///
+        /// `esp_rtos::start(..)` must already be running, as for any radio.
+        pub fn into_ap(self, settings: ApSettings<'_>) -> Result<ApRadio, WifiError> {
+            let Wifi { mut controller } = self;
+            // Singleton since esp-radio 1.0, same as the station side.
+            let interface = Interface::try_access_point().ok_or(WifiError::AccessPointTaken)?;
+
+            let ap = AccessPointConfig::default()
+                .with_ssid(settings.ssid.try_into()?)
+                .with_authentication(settings.auth)
+                .with_channel(settings.channel);
+            controller.set_config(&Config::AccessPoint(ap))?;
+
+            Ok(ApRadio {
+                controller,
+                interface,
+            })
+        }
+    }
+
+    impl ApRadio {
+        /// Wait for the next station connect/disconnect on this AP.
+        ///
+        /// Never completes on its own — an AP with no clients simply waits.
+        pub async fn next_event(&mut self) -> Result<EventInfo, WifiError> {
+            Ok(self
+                .controller
+                .wait_for_access_point_connected_event_async()
+                .await?)
+        }
+
+        /// This AP's own MAC, which is the BSSID stations will report.
+        pub fn mac_address(&self) -> [u8; 6] {
+            self.interface.mac_address()
+        }
+
+        /// The AP netif, for an application that wants to put an IP stack on it.
+        pub fn interface(&mut self) -> &mut Interface {
+            &mut self.interface
+        }
+    }
 }
 
 #[cfg(feature = "wifi-sta")]
@@ -282,7 +369,10 @@ mod sta {
                     select(connect, CMD.wait()).await
                 };
                 match outcome {
-                    Either::First(Ok(_)) => {} // connected — fall through to the wait branch
+                    // Say so: the failure path below warns, so without this a
+                    // successful association is the one outcome that leaves no
+                    // trace — and it is the one a bring-up test wants to assert.
+                    Either::First(Ok(info)) => info!("WiFi associated: {:?}", info),
                     Either::First(Err(error)) => {
                         warn!("WiFi connect failed: {:?}", error);
                         // Back off, but still service commands during the wait.

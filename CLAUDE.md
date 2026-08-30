@@ -119,6 +119,12 @@ each asserting a line the board must print (`--set ui` adds the `lvgl` demo,
 `--set wifi` needs `WIFI_SSID`). The threaded renderer is in the default set
 deliberately: it is the pattern applications are built on, so a regression
 there is a regression for every consumer.
+
+**`--set pair` runs both boards at once** (`tools/hil-wifi-pair.sh`): CoreS3
+beacons a soft-AP, Fire27 joins it, and each must report the other. Neither
+line can appear without the other board doing its half, so it needs no external
+network and no credentials in the build — which is what makes the WiFi path
+testable on this bench at all.
 Run it after touching anything board-level; a case passes because the board
 emitted its own evidence, not because flashing returned 0.
 
