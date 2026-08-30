@@ -963,11 +963,17 @@ mod devices {
             // display-only today, so nothing contends — but leaving one raw
             // would mean the place that skips the arbiter is the one nobody
             // re-checks when a second bus user appears.
-            let device = FairSpiDevice::new_display(SpiDeviceWithConfig::new(
-                bus,
-                display_cs,
-                display_config(),
-            ));
+            //
+            // `new`, NOT `new_display`: on THIS path DC is the real `Output`
+            // above, driven directly by `SpiInterface`. `new_display` sets
+            // `applies_dc`, which re-drives GPIO35 from `Gpio35Dc`'s recorded
+            // level on every transaction — and that recorder is only written by
+            // the shared path's `Gpio35Dc`, which this path never constructs. It
+            // therefore stays at its initial value forever and pins DC to one
+            // level, so every init command is clocked in as data and the panel
+            // never comes up: black screen, while flush ops still count.
+            let device =
+                FairSpiDevice::new(SpiDeviceWithConfig::new(bus, display_cs, display_config()));
             let di = SpiInterface::new(device, dc);
             let display = display::init_ili9342c(di).await?;
             Ok(DisplayBus { display })

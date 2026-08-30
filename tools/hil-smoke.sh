@@ -34,6 +34,14 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Prefer a line the example REPEATS. `[psram] PASS (idle)` beats the one-shot
 # `[psram] RESULT: PASS` twice over — it survives any window and it still
 # encodes the verdict, because the failing build prints `FAIL` in that slot.
+#
+# KNOWN LIMIT — the `ui` cases cannot prove a picture. A serial line proves a
+# task is alive, never that a pixel reached the glass: a CoreS3 shipped a
+# BLACK panel while reporting `Display ready`, `app task alive:` and
+# `fps=31 flush=32ops`, because the display's DC line was being overridden and
+# the panel never left reset. Nothing on the wire could have caught it. So for
+# `ui`, treat a PASS as "it did not hang" and **look at
+# `work/hil/<board>-<example>-panel.mp4`** before believing the UI renders.
 CASES="
 core|both|display|20||input caps:
 core|both|greyscale|20||greyscale: 32 neutral steps drawn
@@ -41,6 +49,7 @@ core|both|i2c_scan|25||I2C scan 0x08..0x77:
 core|both|psram_split|25||[psram] PASS (idle)
 core|both|multicore|25|ex-multicore|[APP core] tick
 ui|both|lvgl|45|ex-lvgl|Display initialized
+ui|both|lvgl_threads|45|ex-lvgl|app task alive:
 wifi|both|wifi_sta|45||WiFi: got IP
 "
 
