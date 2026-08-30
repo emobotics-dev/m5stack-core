@@ -127,15 +127,6 @@ ex-common = [
     "display", "psram", "wifi-sta", "console-serial", "panic-handler", "app-desc",
     "dep:esp-rtos", "esp-rtos/embassy", "esp-rtos/esp-radio",
     "esp-alloc/internal-heap-stats",
-    # A GENERIC timer queue, not the executor-integrated default.
-    #
-    # oxivgl's blocking entry points (`Ui::run`, `run_app_nav_keypad_events`,
-    # …) call `block_on(Timer::after(..))` internally, and `block_on` supplies
-    # its own waker. With the integrated queue `embassy_time::Timer` accepts
-    # only wakers the embassy executor made, so those calls panic on sight:
-    #   "Found waker not created by the Embassy executor."
-    # It is not a thread-vs-task question — the waker is wrong either way.
-    "embassy-time/generic-queue-16",
 ]
 ex-fire27 = [
     "ex-common", "fire27", "buttons",
@@ -263,8 +254,8 @@ esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", 
 # (emobotics/oxivgl#13). That branch also carries the `Ui::init`/`Buffers`
 # redesign, so the LVGL examples here take `Buffers::partial(..)` — SPI stripes,
 # which is what both panels are driven with.
-oxivgl     = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "0df4c5f1de25e8b15f0eac2799fcdbe90f4de2a0" }
-oxivgl-sys = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "0df4c5f1de25e8b15f0eac2799fcdbe90f4de2a0" }
+oxivgl     = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "1e1c43826f28a98e768a3a08b7a68a7f4a334c32" }
+oxivgl-sys = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "1e1c43826f28a98e768a3a08b7a68a7f4a334c32" }
 
 [workspace]
 # `m5stack-core-build` is a HOST crate, and a member — including an implicit one,

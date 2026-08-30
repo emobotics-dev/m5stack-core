@@ -379,6 +379,15 @@ void demos_lv_assert_handler(void);
 #define LV_USE_SYSMON   1
 #if LV_USE_SYSMON
 //    #define LV_SYSMON_GET_IDLE lv_timer_get_idle
+    /* Flip to 1 to draw LVGL's own "N FPS, N% CPU" overlay on the panel.
+     *
+     * Off by default only because it paints over the demo. Turn it on for ANY
+     * work on the render loop: it is FPS and load with zero instrumentation,
+     * readable straight off the panel video, and it is what caught a 26-vs-30
+     * FPS regression that every serial metric we had reported as healthy —
+     * the example that could measure was not the example using the new code
+     * path. Read load against a comparable VIEW: a 150x150 sweeping arc costs
+     * ~10%, a small toggle ~2%, on the same build. */
     #define LV_USE_PERF_MONITOR 0
     #if LV_USE_PERF_MONITOR
         #define LV_USE_PERF_MONITOR_POS LV_ALIGN_TOP_LEFT

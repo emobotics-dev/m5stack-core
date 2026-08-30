@@ -42,6 +42,7 @@ use embassy_time::{Duration, Timer};
 use esp_hal::interrupt::Priority;
 use esp_rtos::embassy::InterruptExecutor;
 use oxivgl::display::LvglBuffers;
+use oxivgl::flush_pipeline::{SemaphoreFlushSync, set_flush_sync};
 use oxivgl::view::run_app_nav_keypad_events;
 use static_cell::make_static;
 
@@ -104,6 +105,13 @@ async fn main(spawner: Spawner) {
     let driver = DisplayDriver::new(dbus);
     log::info!("Display initialized");
 
+    // Block the flush wait in the scheduler, not by parking the core. Without
+    // this oxivgl warns and falls back to `WaitiFlushSync`, which sits in
+    // `waiti 0` for the whole 15-30 ms panel transfer — and that fallback is on
+    // its way out. `leak_isr`, not `leak_thread`: the flush below runs on an
+    // interrupt executor, so the wait is released from ISR context.
+    set_flush_sync(SemaphoreFlushSync::leak_isr());
+
     // Run the SPI flush on a high-priority interrupt executor (SWI1) so it never
     // blocks the LVGL render loop on the low-priority executor.
     let int_exec = make_static!(InterruptExecutor::new(board.system.sw_int.intr1));
@@ -147,7 +155,19 @@ async fn main(spawner: Spawner) {
 
 /// Render-thread entry. Never returns: `Ui::init` and every later LVGL call,
 /// `lv_timer_handler` included, happen on this thread and nowhere else.
+///
+/// An executor with one task, not a bare loop: `run_app_nav_keypad_events` is
+/// `async` and awaits both the keypad and the frame pacing, so it needs a
+/// waker the embassy executor made. It keeps the combined loop (redraw inline)
+/// rather than the `run_events` + idle-hook split, because the flush here is an
+/// interrupt executor rather than this thread.
 extern "C" fn render_thread(_: *mut c_void) {
+    let exec = make_static!(esp_rtos::embassy::Executor::new());
+    exec.run(|s| s.spawn(render_task().expect("spawn render")))
+}
+
+#[embassy_executor::task]
+async fn render_task() -> ! {
     static mut LVGL_BUFS: LvglBuffers<{ LVGL_BUF_BYTES }> = LvglBuffers::new();
     // SAFETY: touched only here, before this thread takes sole ownership of
     // LVGL for the rest of the program.
@@ -165,4 +185,5 @@ extern "C" fn render_thread(_: *mut c_void) {
         &ui::input::KEYPAD,
         ui::input::wake,
     )
+    .await
 }
