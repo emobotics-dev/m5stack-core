@@ -8,6 +8,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **CoreS3: the panel stayed black for every LVGL/display-only build.**
+  `board::spi2`'s display-only bring-up drives DC as a real `Output` on GPIO35,
+  but wrapped the device in `FairSpiDevice::new_display`, whose `applies_dc`
+  makes the bus arbiter re-drive GPIO35 from `Gpio35Dc`'s recorded level on
+  every transaction. That recorder belongs to the *shared* (SD + display) path
+  and is never written here, so it kept its initial value and pinned DC to one
+  level: every panel init command was clocked in as data, the panel never left
+  reset, and the flush went on counting ops into a display that was not
+  listening.
+
+  The firmware looked healthy throughout — `Display ready`, `app task alive:`,
+  `fps=31 flush=32ops` — which is why it survived a serial-only test pass. Seen
+  independently from a consumer's own threaded UI on the same BSP path.
+
+  Fixed by using `FairSpiDevice::new`, which keeps the fairness and leaves DC to
+  the pin that owns it. The shared/SD path is unchanged: it does use `Gpio35Dc`,
+  and `applies_dc` is correct there.
+
+
 - **The ILI9342C ran on its power-on gamma curve.** lcd-async's stock model
   sends MADCTL, inversion, COLMOD, NORON, SLPOUT and DISPON and stops, so the
   gamma (`0xE0`/`0xE1`) and power (`0xC0`/`0xC1`/`0xC5`) registers were never
