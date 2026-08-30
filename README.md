@@ -4,37 +4,6 @@ Board support crate for **M5Stack Fire27** (ESP32) and **CoreS3** (ESP32-S3).
 
 Provides chip-agnostic drivers, shared I2C bus, and reusable async IO task loops with `fn(...)` callbacks.
 
-## CoreS3 needs one pin today
-
-Building this crate for **CoreS3** off crates.io currently fails unless you add
-one line to your own manifest:
-
-```toml
-esp32s3 = "=0.35.2"   # see below; remove once esp-hal releases the PAC renames
-```
-
-Without it the build stops with ``error[E0433]: cannot find `USB0` in `pac` ``
-and two `E0599`s on `ext_wakeup1_sel` / `ext_wakeup1_status_clr`.
-
-Why: esp32s3 **0.35.3** renamed the `USB0` peripheral to `USB_FS` and dropped the
-redundant prefix from the RTC_CNTL `EXT_WAKEUP1` accessors. Renames only — same
-address `0x6008_0000`, byte-identical register block — but shipped in a *patch*
-release, and esp-hal 1.1.2 still calls the old names while asking only for
-`^0.35`. So a fresh resolve picks a PAC esp-hal cannot compile against. This is
-not specific to this crate: anything depending on esp-hal 1.1.x for ESP32-S3 hits
-it, reproducible with nothing but `esp-hal =1.1.2` and `esp32s3 =0.35.3`.
-
-This crate deliberately does **not** carry that bound itself. It calls no PAC API
-(`grep -rn 'esp32s3::\|pac::' src/` is empty), so the constraint belongs to
-esp-hal, the crate that names the PAC — and pinning it here would block esp32s3
-0.36 for everyone downstream long after the problem is gone.
-
-**Fire27 is unaffected** — the esp32 PAC was not renamed.
-
-The fix is already merged upstream (esp-pacs #444, esp-hal #5558; esp-hal `main`
-uses `USB_FS`) and is waiting on an esp-hal release. **Drop the pin as soon as
-one ships.**
-
 ## Documentation
 
 **API docs: <https://emobotics-dev.github.io/m5stack-core>** — one rustdoc tree
@@ -150,8 +119,8 @@ compiles (and pays the RAM for) the radios it uses. All WiFi is `async`.
 
 The BSP exposes only the BLE *controller* (`BleConnector`); the BLE host stack
 (`trouble-host`) is an application dependency — see the cores3 coex example. On
-this esp-hal 1.1 line `BleConnector` speaks **bt-hci 0.8**, so pair it with
-`trouble-host` 0.6 (the older 0.5 / bt-hci 0.6 line won't bind). `coex` costs
+this esp-hal 1.2 line `BleConnector` speaks **bt-hci 0.9**, so pair it with
+`trouble-host` 0.7 (the 0.6 / bt-hci 0.8 line no longer binds). `coex` costs
 significant heap (~96 KB reclaimed on ESP32); enable it only when both radios run
 together. `esp_rtos::start(..)` must run before any radio is created.
 
@@ -160,11 +129,14 @@ together. `esp_rtos::start(..)` must run before any radio is created.
 `static`-lifetime `StackResources`, then spawns one task:
 
 ```rust
-use m5stack_core::driver::radio::wifi::{self, AuthenticationMethod, IpSetup, StaCredentials};
+use m5stack_core::driver::radio::wifi::{
+    self, AuthenticationMethodConfig, IpSetup, StaCredentials,
+};
 
 let wifi = wifi::Wifi::new(peripherals.WIFI)?;
 let (stack, control, runner) = wifi.into_sta(
-    StaCredentials { ssid, password, auth: AuthenticationMethod::Wpa2Personal },
+    // The key lives in the auth variant that uses one; `Open` takes none.
+    StaCredentials { ssid, auth: AuthenticationMethodConfig::Wpa2Personal(password.try_into()?) },
     IpSetup::Dhcp,                                       // or IpSetup::Static(..)
     seed,
     make_static!(embassy_net::StackResources::<3>::new()),
@@ -705,7 +677,7 @@ land anywhere on screen (#32 I3).
 
 Notes:
 
-- The flush uses an explicit `SpiDmaBus` (`.with_dma`/`.with_buffers`): Fire27
+- The flush uses an explicit `SpiDma` (`.with_dma`/`.with_buffers`): Fire27
   drives SPI2 on GPIO18/23 over PDMA (a *plain* `Spi::into_async()` flush goes
   "usr-stuck" after the first frame; a descriptor-backed DMA bus avoids it);
   CoreS3 drives SPI2 on GPIO36/37 over GDMA, with the panel reset via the AW9523
@@ -777,29 +749,42 @@ Currently wired for **CoreS3**; Fire27 is next.
 
 ## Dependencies & the esp-hal fork
 
-The **library** depends only on **stock crates.io** crates (`esp-hal` 1.1.2,
-`esp-radio` 0.18.0, `esp-sync`, `esp-alloc`) — it uses no fork-specific API
+The **library** depends only on **stock crates.io** crates (`esp-hal` 1.2.0-rc.0,
+`esp-radio` 1.0.0-beta.0, `esp-sync`, `esp-alloc`) — it uses no fork-specific API
 (the 1-Wire-over-RMT driver is vendored in-tree; see `driver::onewire`).
 
 The **examples**, and all local workspace builds, are redirected to a fork —
-[`emobotics-dev/esp-hal`](https://github.com/emobotics-dev/esp-hal/tree/local-1.1.2) —
-via `[patch.crates-io]`. The fork is esp-hal 1.1.2 plus a small set of **ESP32
-fixes not yet upstream**, primarily **SPI-DMA correctness** that the LVGL
-display example's `SpiDmaBus` flush depends on:
+[`emobotics-dev/esp-hal`](https://github.com/emobotics-dev/esp-hal/tree/local-main) —
+via `[patch.crates-io]`. It is esp-hal 1.2.0-rc.0 plus **nine** ESP32 patches
+that are not upstream yet:
 
-- `feat(spi)` — zero-copy DMA in `write_async`
-- `fix(spi-dma)` — ESP32 PDMA TX unaligned-length wedge (chained-descriptor fix)
-- `fix(spi/dma)` — recover from an RX descriptor fault instead of hanging
-- `fix(spi)` — bound the ESP32 post-DONE busy-re-wake (silent SD-card wedge)
+| | |
+|---|---|
+| `fix(dma)` | make GDMA FIFO over/underflow interrupts reachable and clearable |
+| `fix(spi)` | pre-encode the command phase so it reaches the wire MSB-first |
+| `feat(spi)` | arm a DMA transfer without a waiter, for ISR-chained drivers |
+| `fix(i2c)` | recover on every NACK; drop the misattributed radio-protection |
+| `fix(esp-println)` | bound the ESP32 UART write critical section |
+| `dma`, `task` | remove two UB sites found by an aliasing audit |
+| `feat(esp-rtos)` | per-task stack high-water marks |
+| `diag(esp-alloc)` | log OOM with size + heap state |
+| `log` | millisecond timestamps, colour only the severity |
 
-plus assorted ESP32 robustness fixes (linker stack-guard sizing, I2C NACK
-handling, `esp-println` UART critical-section bound).
+**The fork shrank by two thirds at the 1.2 port**: the `local-1.1.2` branch
+carried 25 patches, and esp-hal 1.2 absorbed 16 of them — the SPI data races,
+the ESP32 SPI hang, the RX-descriptor-fault recovery, the zero-copy
+`write_async` path, the USB-serial fixes, and the PAC renames that made the
+CoreS3 consumer pin necessary. Those are upstream's code now, not ours; the
+list above is what genuinely remains. Re-derive it with
+`git log esp-hal-v1.2.0-rc.0..<rev>` against the fork rather than trusting this
+table after the next bump.
 
 Both the `[patch]` and the example git dependencies are pinned to a **commit
 rev**, not a branch, so builds are reproducible. `cargo publish` ignores
 `[patch]`, so a published `m5stack-core` resolves the plain crates.io versions.
-The example UI crate uses the **crates.io** `oxivgl` 0.5 / `oxivgl-sys` 0.2
-releases (no git pin).
+The example UI crate uses `oxivgl` / `oxivgl-sys`, pinned as a matched pair.
+They are temporarily patched to a git rev while oxivgl's own esp-hal 1.2 bump
+awaits a crates.io release; the `[patch]` entry says so and names its exit.
 
 **Roadmap:** upstream these patches; once they land in a released esp-hal, the
 fork and the `[patch]` are dropped.

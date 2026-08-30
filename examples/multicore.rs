@@ -46,7 +46,7 @@ async fn main(spawner: Spawner) {
     let app_stack = make_static!(Stack::<8192>::new());
     let _app_core = m5stack_core::board::run_app_core(
         board.system.cpu_ctrl,
-        board.system.sw_int.software_interrupt1,
+        board.system.sw_int.intr1,
         app_stack,
         Priority::Priority3,
         |app_spawner: SendSpawner| {

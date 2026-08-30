@@ -23,6 +23,7 @@ const REG_DLDO1_VOL: u8 = 0x99;
 const REG_VBAT_H: u8 = 0x34;
 
 const DLDO1_VOL_MIN_MV: u16 = 500;
+const DLDO1_VOL_MAX_MV: u16 = 3400;
 const DLDO1_VOL_STEP_MV: u16 = 100;
 const DLDO1_EN_BIT: u8 = 0x80; // bit 7
 const VBUS_PRESENT_BIT: u8 = 0x08; // bit 3
@@ -70,7 +71,9 @@ impl Axp2101Driver {
 
     /// Enable or disable DLDO1 and set output voltage (mV). Range: 500–3400 mV, 100 mV steps.
     pub async fn set_dldo1(&mut self, enabled: bool, mv: u16) -> Result<(), Axp2101Error> {
-        if mv < DLDO1_VOL_MIN_MV || mv > 3400 || (mv - DLDO1_VOL_MIN_MV) % DLDO1_VOL_STEP_MV != 0 {
+        if !(DLDO1_VOL_MIN_MV..=DLDO1_VOL_MAX_MV).contains(&mv)
+            || !(mv - DLDO1_VOL_MIN_MV).is_multiple_of(DLDO1_VOL_STEP_MV)
+        {
             return Err(Axp2101Error::VoltageOutOfRange);
         }
         let vol_val = ((mv - DLDO1_VOL_MIN_MV) / DLDO1_VOL_STEP_MV) as u8;

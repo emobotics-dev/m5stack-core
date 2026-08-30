@@ -114,7 +114,7 @@ mod imp {
     use esp_hal::{
         Async,
         peripherals::USB_DEVICE,
-        usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx, UsbSerialJtagTx},
+        usb::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx, UsbSerialJtagTx},
     };
 
     /// RX half → `serial_cmd` (async poller); TX half → the drain task.
@@ -412,11 +412,12 @@ fn filter_for(target: &str) -> log::LevelFilter {
             }
             Some((prefix, level)) => {
                 let prefix = prefix.trim();
-                if target.starts_with(prefix) && prefix.len() > best_len {
-                    if let Some(l) = level_of(level.trim()) {
-                        best = l;
-                        best_len = prefix.len();
-                    }
+                if target.starts_with(prefix)
+                    && prefix.len() > best_len
+                    && let Some(l) = level_of(level.trim())
+                {
+                    best = l;
+                    best_len = prefix.len();
                 }
             }
         }
@@ -491,10 +492,10 @@ pub fn init(spec: &'static str) {
             .split_once('=')
             .map(|(_, l)| l)
             .unwrap_or(directive);
-        if let Some(l) = level_of(level.trim()) {
-            if l > max {
-                max = l;
-            }
+        if let Some(l) = level_of(level.trim())
+            && l > max
+        {
+            max = l;
         }
     }
     let _ = log::set_logger(&LOGGER);

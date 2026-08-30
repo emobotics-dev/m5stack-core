@@ -8,6 +8,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **CoreS3: the panel stayed black for every LVGL/display-only build.**
+  `board::spi2`'s display-only bring-up drives DC as a real `Output` on GPIO35,
+  but wrapped the device in `FairSpiDevice::new_display`, whose `applies_dc`
+  makes the bus arbiter re-drive GPIO35 from `Gpio35Dc`'s recorded level on
+  every transaction. That recorder belongs to the *shared* (SD + display) path
+  and is never written here, so it kept its initial value and pinned DC to one
+  level: every panel init command was clocked in as data, the panel never left
+  reset, and the flush went on counting ops into a display that was not
+  listening.
+
+  The firmware looked healthy throughout — `Display ready`, `app task alive:`,
+  `fps=31 flush=32ops` — which is why it survived a serial-only test pass. Seen
+  independently from a consumer's own threaded UI on the same BSP path.
+
+  Fixed by using `FairSpiDevice::new`, which keeps the fairness and leaves DC to
+  the pin that owns it. The shared/SD path is unchanged: it does use `Gpio35Dc`,
+  and `applies_dc` is correct there.
+
+
 - **The ILI9342C ran on its power-on gamma curve.** lcd-async's stock model
   sends MADCTL, inversion, COLMOD, NORON, SLPOUT and DISPON and stops, so the
   gamma (`0xE0`/`0xE1`) and power (`0xC0`/`0xC1`/`0xC5`) registers were never
@@ -26,6 +45,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   updated.
 
 ### Added
+
+- **Soft-AP support: `wifi::Wifi::into_ap`** behind the `wifi-ap` feature, which
+  was previously reserved and unimplemented. Returns an `ApRadio` that reports
+  stations joining and leaving (`ApSettings`, `EventInfo`, `ConnectedInfo`). It
+  stops at the WiFi link deliberately — handing out addresses needs a DHCP
+  *server*, which `embassy-net` does not provide — and exposes `interface()` for
+  an application that wants to put a static-addressed stack on it.
+
+- **`examples/wifi_pair.rs` — the two boards test each other's radio.** CoreS3
+  beacons a soft-AP; Fire27 joins it; each prints the other's identity. Neither
+  side's line can appear unless the other did its half, so it needs no external
+  network and no credentials compiled in. `tools/hil-wifi-pair.sh` runs both
+  boards concurrently and `tools/hil-smoke.sh --set pair` calls it.
+
+  This is what finally exercises the esp-radio 1.0 rewrite on hardware —
+  `Config::Station` vs `Config::AccessPoint`, `AuthenticationMethodConfig`,
+  `Ssid`/`Password`, and both `Interface` singletons — which had been
+  compile-verified only.
+
+- Station association is now logged (`WiFi associated: …`). The failure path
+  already warned, so success was the one outcome that left no trace, and it is
+  the one a bring-up test wants to assert on.
+
 
 - `examples/greyscale.rs` — a labelled checkerboard of all 32 neutral greys the
   RGB565 pipeline can express, for judging a panel's tone response by eye.
@@ -55,7 +97,79 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   29.0.6 the two kill each other's servers, which would break the existing
   `phone-camera` flow mid-capture.
 
+### Removed
+
+- **The CoreS3 `esp32s3 = "=0.35.2"` consumer pin is gone from the README**
+  (#95). It worked around esp-hal 1.1.x calling PAC names that `esp32s3` 0.35.3
+  had renamed; esp-hal 1.2 adopts the new names and requires `^0.36`, so the pin
+  no longer helps — it now *breaks* a consumer, being unsatisfiable against the
+  PAC this crate resolves.
+
 ### Changed
+
+- **Releasing is blocked upstream while this stack is in use.** `esp-radio` is
+  non-optional and **no published esp-radio accepts esp-hal 1.2** — the newest,
+  `1.0.0-beta.0`, requires `esp-hal ~1.1.0` — so `cargo package` cannot resolve
+  the stock graph. Local and example builds are unaffected (`[patch]` supplies
+  the fork). Making esp-radio optional does not help: cargo resolves optional
+  dependencies into the lockfile regardless. A release waits on esp-radio, which
+  is also a good moment to wait for a stable esp-hal 1.2.0 rather than an `-rc`.
+
+- **Ported to the esp-hal 1.2 stack** — `esp-hal` `=1.2.0-rc.0`, `esp-radio`
+  `=1.0.0-beta.0`, `esp-sync` `=0.3.0`, `esp-alloc` `=0.11.0`, `esp-rtos`
+  `=0.4.0`, `esp-bootloader-esp-idf` `=0.6.0`, `esp-rom-sys` `=0.1.5`; the fork
+  used for local/example builds moves to `local-main`. Breaking for consumers,
+  in four places:
+
+  - **`SystemResources::sw_int` is a `board::SoftwareInterrupts`**, holding the
+    four `FROM_CPU_INTRn` singletons as `intr0`..`intr3`. esp-hal removed
+    `SoftwareInterruptControl`; `esp_rtos::start` and `InterruptExecutor::new`
+    now take the peripheral singleton directly, so
+    `board.system.sw_int.software_interrupt0` becomes
+    `board.system.sw_int.intr0`. `board::run_app_core` takes the singleton too.
+  - **`wifi::StaCredentials` drops `password`**, and `auth` is now an
+    `AuthenticationMethodConfig`, which carries the pre-shared key in the
+    variant that uses one. esp-radio 1.0 pairs the two, so an `Open` network can
+    no longer be handed a password by mistake. `Password` is re-exported for
+    building it; the SSID is still a `&str`, converted and length-checked on the
+    way in.
+  - **`wifi::WifiError` gains `StationTaken`.** The station interface is a
+    singleton in esp-radio 1.0, so `into_sta` claims it and reports the clash
+    rather than panicking. It is claimed there rather than in `Wifi::new`, so a
+    scan-only build never holds it.
+  - **`board::spi2::SpiBusType` is now `SpiDma`**, esp-hal having merged
+    `SpiDmaBus` into it. The erased DMA channel types also lost their `Any`
+    prefix (`AnySpiDmaChannel` → `SpiDmaChannel`), and the ESP32-S3's is now
+    `AhbGdmaChannel` — named for the bus, since 1.2 adds an AXI GDMA alongside.
+
+  MSRV is unchanged at **1.96**, still above the esp-hal family's own (now
+  1.95). No behavioural change is intended on either board.
+
+- **The esp-hal fork shrank by two thirds.** `local-1.1.2` carried 25 patches on
+  top of upstream; `local-main` carries **9**. esp-hal 1.2 absorbed the rest —
+  the SPI `Cell`/`DmaState` data races, the ESP32 SPI hang, RX-descriptor-fault
+  recovery, the zero-copy `write_async` path, the USB-serial fixes, and the
+  `esp32s3` PAC renames that made the CoreS3 consumer pin necessary in the first
+  place. Where upstream now solves a problem we had patched, this crate takes
+  upstream's solution. The README lists the 9 that genuinely remain, and says to
+  re-derive that list with `git log esp-hal-v1.2.0-rc.0..<rev>` rather than trust
+  the table after a bump.
+
+- **`trouble-host` moves to 0.7**, releasing a hold that was never about
+  trouble-host: it needs bt-hci 0.9, and the fork's `esp-radio` now links 0.9
+  where 0.18 linked 0.8. The BSP exposes only the controller and names no
+  bt-hci type itself, so this reaches the examples alone. Note the *published*
+  `esp-radio 1.0.0-beta.0` still declares `bt-hci ^0.8` — the pairing documented
+  here is the fork's.
+
+- **`oxivgl`/`oxivgl-sys` are temporarily `[patch]`ed to a git rev.** Published
+  oxivgl 0.8.0 requires `esp-hal ^1.1.0`, which cannot select a `1.2.0-rc.0`
+  pre-release, and it is an *unconditional* dev-dependency (cargo forbids
+  optional dev-deps) — so it blocked **every** example target, not just the LVGL
+  ones. The pinned rev is oxivgl's `v0.8.0` **plus its own esp-hal 1.2 bump**
+  (emobotics/oxivgl#13), deliberately not its master, which carries an unrelated
+  `Ui::init`/`Buffers` redesign. Examples only; `cargo publish` ignores
+  `[patch]`. Remove it once oxivgl 0.9.0 is on crates.io.
 
 - **HIL: the board lock is an `flock(2)` on a machine-wide path** (#96). It was
   a lockfile holding a pid, kept under `--out` — which is per-checkout, so two

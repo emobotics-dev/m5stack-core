@@ -5,6 +5,24 @@ This file captures the non-obvious constraints; see `README.md` for the API tour
 
 ## The publish gate (most important invariant)
 
+> **Publishing is BLOCKED on the esp-hal 1.2 stack, upstream, and no change
+> here can unblock it.** `esp-radio` is a non-optional dependency, and **no
+> published esp-radio accepts esp-hal 1.2**: the newest, `1.0.0-beta.0`,
+> requires `esp-hal ~1.1.0`. So `cargo package` cannot resolve the stock graph,
+> and part 1 of the gate fails by construction.
+>
+> This is not a defect in this crate and there is no workaround: making
+> esp-radio `optional` does **not** help, because cargo resolves optional
+> dependencies into the lockfile anyway (tried, measured, reverted). Local and
+> example builds are unaffected — `[patch]` gives them the fork, whose esp-radio
+> does track 1.2.
+>
+> A release therefore waits for an esp-radio that names esp-hal 1.2. Re-check
+> **esp-radio**, not esp-hal — the same crate that gated `trouble-host` before
+> it. Depending on a `-rc` pre-release is its own reason to wait for stable
+> 1.2.0 regardless.
+
+
 `m5stack-core` publishes to crates.io. The **library** (`src/`, `[dependencies]`)
 must therefore resolve **entirely from crates.io** — no `git =` / `path =` deps.
 
@@ -21,9 +39,17 @@ must therefore resolve **entirely from crates.io** — no `git =` / `path =` dep
 - Before releasing, verify **all three parts** of the gate:
   1. `cargo package --no-verify`, then confirm the packaged `Cargo.toml` has no
      `git =` / `[patch]` (only the `[lib]` `path = "src/lib.rs"`).
-  2. `cargo package --list` shows **exactly 52 files** — `src/`, `tools/`, `docs/` and the
-     named top-level assets. A surprise means `[package] include` needs a
-     deliberate edit, never a `--allow-dirty` shrug (#59).
+  2. `cargo package --list` shows a **known** file count — `src/`, `tools/`,
+     `docs/` and the named top-level assets. A surprise means `[package]
+     include` needs a deliberate edit, never a `--allow-dirty` shrug (#59).
+
+     The number is **stale and deliberately not restated here**: it was 52, and
+     `tools/` is packaged, so #99 (`panel-video.sh`) and #101 (`hil-smoke.sh`)
+     each moved it. It cannot be re-derived on the 1.2 stack either, because
+     part 1 does not resolve (see the note above). **Re-derive and record it in
+     the same commit as the next release** — a count that is confidently wrong
+     is worse than one that admits it is unknown, since the whole point of this
+     check is that a surprise is meaningful.
   3. **Build the packaged crate, not the repo.** Unpack the `.crate` somewhere
      else, add `[workspace]`, and `cargo build --release --features fire27`
      inside it. This is the only check that sees what a consumer gets. 0.6.0
@@ -49,28 +75,28 @@ must therefore resolve **entirely from crates.io** — no `git =` / `path =` dep
 
 ## Dependency policy
 
-**Latest-and-greatest, except where the esp-hal 1.1.2 stack forbids it.** Track
+**Latest-and-greatest, except where the esp-hal 1.2 stack forbids it.** Track
 the newest version of everything; the only legitimate reason to hold a dep back
 is a constraint imposed by esp-hal/esp-radio/esp-alloc/esp-sync (or by another
 dep that is itself already at its latest).
 
 A hold must say *why*, inline, and the reason must be **verified rather than
 assumed** — attempt the bump and record what actually breaks. Re-verified
-2026-08-22 against the esp-hal **1.1.2** stack by doing exactly that; all three
-still hold. Note the trap that pass exposed: `heap` is what gates
+2026-08-29 against the esp-hal **1.2.0-rc.0** stack by doing exactly that; both
+still hold, and the third (`trouble-host`) was released by that bump and is gone
+from the table. Note the trap those passes exposed: `heap` is what gates
 `dep:allocator-api2`, so a `--features fire27` build never compiles it and
-"passes" without proving anything:
+"passes" without proving anything — bump-test it with `--features "fire27,psram"`:
 
 | held | latest | what happens on bump |
 |---|---|---|
-| `allocator-api2` 0.3 | 0.4 | `E0277` at `src/mem.rs:351` — esp-alloc 0.10 implements **0.3**'s `Allocator` for `Internal`/`ExternalMemory`; 0.4 is a different trait ("expected"/"found" both named `Allocator`) |
+| `allocator-api2` 0.3 | 0.4 | `E0277` at `src/mem.rs` — esp-alloc 0.11 still implements **0.3**'s `Allocator` for `Internal`/`ExternalMemory`; 0.4 is a different trait, and rustc says so outright: *"there are multiple different versions of crate `allocator_api2` in the dependency graph"* |
 | `fixed` 1.29 | 1.31 | resolution fails — 1.30+ needs `az ^1.3`, embedded-graphics 0.8.2 needs `az ~1.2.0` (a **normal** dep, and e-g is already latest) |
-| `trouble-host` 0.6 | 0.7 | cargo *does* resolve it, compiling bt-hci 0.8.1 **and** 0.9.0 side by side. Port `ble.rs` first (0.7 moved the controller into `HostResources`' first generic, and `build()` yields a `Stack`) — the pre-port errors are misleading. The real blocker then shows plainly: `BleConnector: bt_hci::transport::Transport` unsatisfied, with *"expected `FromHciBytesError`, found `FromHciBytesError`"* — the two-versions signature. Gated on **esp-radio**, not esp-hal: 0.18.0 wants `esp-hal ~1.1.0-rc.0` (1.1.2 satisfies it), and **no published esp-radio uses bt-hci 0.9**, not even `1.0.0-beta.0`, which is still on `bt-hci ^0.8.0` |
 
 `cargo update --workspace` locking 0 packages is the quick check that nothing
 else has drifted. MSRV is **1.96** — the first version with the generic
 `Atomic<T>` that `mem::PsramSafe`'s negative impl names. That is above the
-esp-hal family's 1.88; claiming lower is a promise the crate cannot keep.
+esp-hal family's 1.95; claiming lower is a promise the crate cannot keep.
 
 ## HIL (hardware-in-the-loop)
 
@@ -84,7 +110,39 @@ hil.toml`.
 tools/cores3-run.sh display 20            # build, ensure the image, capture
 tools/fire27-run.sh m5go 20               # the same, other board
 tools/hil.sh --board cores3 --read-identity
+tools/hil-smoke.sh                        # a curated set, both boards, asserted
 ```
+
+**`tools/hil-smoke.sh` is the regression pass** — `display`, `greyscale`,
+`i2c_scan`, `psram_split`, `multicore` and **`lvgl_threads`** on both boards,
+each asserting a line the board must print (`--set ui` adds the `lvgl` demo,
+`--set wifi` needs `WIFI_SSID`). The threaded renderer is in the default set
+deliberately: it is the pattern applications are built on, so a regression
+there is a regression for every consumer.
+
+**`--set pair` runs both boards at once** (`tools/hil-wifi-pair.sh`): CoreS3
+beacons a soft-AP, Fire27 joins it, and each must report the other. Neither
+line can appear without the other board doing its half, so it needs no external
+network and no credentials in the build — which is what makes the WiFi path
+testable on this bench at all.
+Run it after touching anything board-level; a case passes because the board
+emitted its own evidence, not because flashing returned 0.
+
+Two traps it encodes, both measured rather than reasoned:
+
+- **A case is two runs.** Asking for the identity costs the boot — the harness
+  resets, reads the identity, and only *then* opens the capture window, so a
+  boot-once line printed before that read is never inside it. A Fire27 is
+  talking at 0.0 s and loses `input caps:` every time; a CoreS3 hides it behind
+  ~1 s of USB enumeration. So: settle the image, then observe a clean boot with
+  `DEMO_ENSURE=0`.
+- **Green on one board is not evidence for the other.** The first version of
+  that set passed 5/5 on CoreS3 and reported 3 false failures on Fire27, purely
+  because of when each board starts talking.
+
+Prefer an assertion line the example **repeats** — `[psram] PASS (idle)` over
+the one-shot `[psram] RESULT: PASS` — and one only a working subsystem can
+emit. A line a dead board could still print is worse than no case.
 
 **The board lock is machine-wide and the kernel owns it.** A run `flock`s
 `/worktrees/m5stack-hil-locks/<board>.lock` (override with `--lock-dir` /

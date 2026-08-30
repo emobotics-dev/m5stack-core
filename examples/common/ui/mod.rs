@@ -11,7 +11,7 @@
 pub mod driver;
 pub mod input;
 
-use esp_hal::dma::{DmaRxBuf, DmaTxBuf};
+use esp_hal::dma::{DmaRxBuf, DmaTxBuf, aligned::DmaAlignedMut};
 use esp_hal::dma_buffers;
 use oxivgl::display::COLOR_BUF_LINES;
 
@@ -27,7 +27,15 @@ pub const LVGL_BUF_BYTES: usize = SCREEN_W as usize * COLOR_BUF_LINES * 2;
 /// one LVGL render stripe.
 pub fn dma_bufs() -> (DmaRxBuf, DmaTxBuf) {
     let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(64, LVGL_BUF_BYTES);
-    let dma_rx_buf = DmaRxBuf::new(rx_descriptors, rx_buffer).expect("DMA rx buf alloc failed");
-    let dma_tx_buf = DmaTxBuf::new(tx_descriptors, tx_buffer).expect("DMA tx buf alloc failed");
+    let dma_rx_buf = DmaRxBuf::new(
+        DmaAlignedMut::new(rx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(rx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("DMA rx buf alloc failed");
+    let dma_tx_buf = DmaTxBuf::new(
+        DmaAlignedMut::new(tx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(tx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("DMA tx buf alloc failed");
     (dma_rx_buf, dma_tx_buf)
 }

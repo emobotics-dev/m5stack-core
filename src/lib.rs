@@ -51,7 +51,7 @@
 #![cfg_attr(feature = "multicore", feature(asm_experimental_arch))]
 
 // Link-only: pins esp-rom-sys to the version esp-hal's code actually needs
-// (esp-hal 1.1.x under-constrains it to ~0.1 but calls a 0.1.4 API). Referenced
+// (esp-hal still under-constrains it to ~0.1 while calling newer APIs). Referenced
 // here so the pin in Cargo.toml survives `cargo package` rather than being
 // dropped as an unused dependency.
 use esp_rom_sys as _;

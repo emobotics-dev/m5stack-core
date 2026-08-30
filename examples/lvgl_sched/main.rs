@@ -57,7 +57,7 @@ use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Timer};
-use oxivgl::display::LvglBuffers;
+use oxivgl::display::{Buffers, LvglBuffers};
 use oxivgl::flush_pipeline::{SemaphoreFlushSync, flush_frame_buffer, set_flush_sync};
 use oxivgl::view::Ui;
 use static_cell::make_static;
@@ -202,7 +202,7 @@ async fn render_loop() -> ! {
 
     // `Ui::init` rather than `Ui::run`: the harness needs its own loop to time
     // each `lv_timer_handler` call and to switch load profiles.
-    let ui = Ui::init(SCREEN_W.into(), SCREEN_H.into(), bufs);
+    let ui = Ui::init(SCREEN_W.into(), SCREEN_H.into(), Buffers::partial(bufs));
     // SAFETY: on the render thread, after `Ui::init` created the display.
     unsafe { metrics::count_frames_on_refresh() };
     ui.wait_ready().await;
@@ -288,7 +288,7 @@ async fn main(spawner: Spawner) {
     #[cfg(not(feature = "ex-ui-flush-thread"))]
     {
         let int_exec = make_static!(esp_rtos::embassy::InterruptExecutor::new(
-            board.system.sw_int.software_interrupt1
+            board.system.sw_int.intr1
         ));
         int_exec
             .start(esp_hal::interrupt::Priority::min())
@@ -322,7 +322,7 @@ async fn main(spawner: Spawner) {
         let stack = make_static!(esp_hal::system::Stack::<8192>::new());
         esp_rtos::start_second_core(
             board.system.cpu_ctrl,
-            board.system.sw_int.software_interrupt1,
+            board.system.sw_int.intr1,
             stack,
             || {},
         );

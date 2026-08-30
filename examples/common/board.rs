@@ -313,17 +313,26 @@ pub fn connect_wifi(
     m5stack_core::driver::radio::wifi::WifiControl,
     m5stack_core::driver::radio::wifi::WifiRunner,
 )> {
-    use m5stack_core::driver::radio::wifi::{self, AuthenticationMethod, IpSetup, StaCredentials};
+    use m5stack_core::driver::radio::wifi::{
+        self, AuthenticationMethodConfig, IpSetup, StaCredentials,
+    };
     use static_cell::make_static;
     let ssid = ssid?;
     let rng = esp_hal::rng::Rng::new();
     let seed = ((rng.random() as u64) << 32) | rng.random() as u64;
     let resources = make_static!(embassy_net::StackResources::<3>::new());
-    let creds = StaCredentials {
-        ssid,
-        password: password.unwrap_or(""),
-        auth: AuthenticationMethod::Wpa2Personal,
+    // No password now means Open, rather than WPA2 with an empty key.
+    let auth = match password {
+        None => AuthenticationMethodConfig::Open,
+        Some(pw) => match pw.try_into() {
+            Ok(key) => AuthenticationMethodConfig::Wpa2Personal(key),
+            Err(e) => {
+                log::warn!("WiFi password rejected: {e:?}");
+                return None;
+            }
+        },
     };
+    let creds = StaCredentials { ssid, auth };
     match wifi::Wifi::new(wifi).and_then(|w| w.into_sta(creds, IpSetup::Dhcp, seed, resources)) {
         Ok(triple) => Some(triple),
         Err(e) => {

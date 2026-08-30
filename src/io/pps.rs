@@ -60,11 +60,8 @@ async fn write_pps(pps: &mut PpsDriver, setpoint: &PpsSetpoint) -> Result<(), Pp
     if let Some(vl) = setpoint.voltage_limit {
         pps.set_voltage(vl).await?;
     }
-    match setpoint.enabled {
-        Some(en) => {
-            pps.enable(en).await?;
-        }
-        None => (),
+    if let Some(en) = setpoint.enabled {
+        pps.enable(en).await?;
     }
     Ok(())
 }

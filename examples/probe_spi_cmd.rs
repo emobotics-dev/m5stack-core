@@ -54,10 +54,9 @@ use crate::common::{board, shim};
 use embassy_executor::Spawner;
 use esp_hal::{
     Blocking,
-    dma::DmaRxBuf,
+    dma::{DmaRxBuf, aligned::DmaAlignedMut},
     dma_buffers,
     gpio::AnyPin,
-    interrupt::software::SoftwareInterruptControl,
     spi::{
         Mode,
         master::{Address, Command, Config as SpiConfig, DataMode, Spi as SpiMaster},
@@ -177,9 +176,8 @@ async fn main(spawner: Spawner) {
     // Take only what the probe needs, rather than `Board::split` — the probe
     // uses no on-board peripheral (no display, no I2C), just three free pads.
     let tg0 = TimerGroup::new(p.TIMG0);
-    let sw_int = SoftwareInterruptControl::new(p.SW_INTERRUPT);
     mem::init_heap(HeapProfile::Default);
-    esp_rtos::start(AnyTimer::from(tg0.timer0), sw_int.software_interrupt0);
+    esp_rtos::start(AnyTimer::from(tg0.timer0), p.FROM_CPU_INTR0);
     #[cfg(feature = "fire27")]
     let _console = shim::init_console(
         spawner,
@@ -259,7 +257,13 @@ async fn main(spawner: Spawner) {
     );
 
     let (rx_buffer, rx_descriptors, _, _) = dma_buffers!(64, 64);
-    let mut rx = Some(DmaRxBuf::new(rx_descriptors, rx_buffer).expect("rx dma buf"));
+    let mut rx = Some(
+        DmaRxBuf::new(
+            DmaAlignedMut::new(rx_descriptors).expect("dma_buffers! is DMA-aligned"),
+            DmaAlignedMut::new(rx_buffer).expect("dma_buffers! is DMA-aligned"),
+        )
+        .expect("rx dma buf"),
+    );
 
     // Vectors. `want` is the wire the ESP-IDF transform produces; the data
     // phase of each is padded so the transaction clocks >= 32 bits.

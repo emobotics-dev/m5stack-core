@@ -46,11 +46,11 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use crate::common::{board, shim};
 use embassy_executor::Spawner;
 use esp_hal::{
-    dma::DmaRxBuf,
+    dma::{DmaRxBuf, aligned::DmaAlignedMut},
     dma_buffers,
     gpio::AnyPin,
     handler,
-    interrupt::{Priority, software::SoftwareInterruptControl},
+    interrupt::Priority,
     peripherals::{DMA, SPI2},
     spi::{
         Mode,
@@ -122,9 +122,8 @@ async fn main(_spawner: Spawner) {
     let p = board::init();
 
     let tg0 = TimerGroup::new(p.TIMG0);
-    let sw_int = SoftwareInterruptControl::new(p.SW_INTERRUPT);
     mem::init_heap(HeapProfile::Default);
-    esp_rtos::start(AnyTimer::from(tg0.timer0), sw_int.software_interrupt0);
+    esp_rtos::start(AnyTimer::from(tg0.timer0), p.FROM_CPU_INTR0);
     let _console = shim::init_console(_spawner, board::console_serial(p.USB_DEVICE));
 
     log::info!(
@@ -159,7 +158,11 @@ async fn main(_spawner: Spawner) {
     spi_dma.listen(SpiInterrupt::TransferDone);
 
     let (rx_buffer, rx_descriptors, _tx_buffer, _tx_descriptors) = dma_buffers!(3169);
-    let mut rx = DmaRxBuf::new(rx_descriptors, rx_buffer).expect("rx dma buf");
+    let mut rx = DmaRxBuf::new(
+        DmaAlignedMut::new(rx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(rx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("rx dma buf");
 
     let mut any_not_set = false;
     let mut total_transfers = 0u64;
@@ -188,7 +191,7 @@ async fn main(_spawner: Spawner) {
             for i in 0..ITERS_PER_COMBO {
                 rx.as_mut_slice()[..len].fill(0xEE);
                 rx.set_length(len);
-                match spi_dma.read(len, rx) {
+                match spi_dma.read_buffer(len, rx) {
                     Ok(xfer) => {
                         let (s, r) = xfer.wait();
                         spi_dma = s;

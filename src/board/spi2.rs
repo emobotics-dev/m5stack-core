@@ -56,15 +56,15 @@ use esp_hal::{
     gpio::{AnyPin, Level, Output, OutputConfig},
     spi::{
         Mode,
-        master::{AnySpi, Config as SpiConfig, ConfigError, Spi, SpiDmaBus},
+        master::{AnySpi, Config as SpiConfig, ConfigError, Spi, SpiDma},
     },
     time::Rate,
 };
 
 /// The shared bus: descriptor-backed DMA SPI. A plain `Spi::into_async()`
 /// flush goes "usr-stuck" after the first frame on the ESP32 PDMA path, so a
-/// `SpiDmaBus` is required (the CoreS3 uses GDMA for the same reason).
-pub type SpiBusType = SpiDmaBus<'static, Async>;
+/// `SpiDma` is required (the CoreS3 uses GDMA for the same reason).
+pub type SpiBusType = SpiDma<'static, Async>;
 
 /// The shared bus and which user the peripheral is configured for, under one
 /// mutex — so the record and the hardware always change together.
@@ -151,7 +151,7 @@ impl embedded_hal_async::spi::ErrorType for Spi2Bus {
     type Error = <SpiBusType as embedded_hal_async::spi::ErrorType>::Error;
 }
 
-/// Delegating, and spelled out: `SpiDmaBus` has inherent BLOCKING methods of
+/// Delegating, and spelled out: `SpiDma` has inherent BLOCKING methods of
 /// the same names, so plain `self.inner.read(..)` silently picks those.
 #[cfg(feature = "display")]
 impl embedded_hal_async::spi::SpiBus for Spi2Bus {
@@ -190,7 +190,7 @@ pub fn display_config() -> SpiConfig {
 #[cfg(feature = "cores3")]
 pub struct Spi2Resources<'a> {
     pub spi2: AnySpi<'a>,
-    pub spi2_dma: esp_hal::dma::AnyGdmaChannel<'a>,
+    pub spi2_dma: esp_hal::dma::AhbGdmaChannel<'a>,
     pub sck: AnyPin<'a>,
     pub mosi: AnyPin<'a>,
     /// GPIO35 — SPI2 MISO (SD reads) **and** display DC via the register-level
@@ -206,7 +206,7 @@ pub struct Spi2Resources<'a> {
 #[cfg(feature = "fire27")]
 pub struct Spi2Resources<'a> {
     pub spi2: AnySpi<'a>,
-    pub spi2_dma: esp_hal::dma::AnySpiDmaChannel<'a>,
+    pub spi2_dma: esp_hal::dma::SpiDmaChannel<'a>,
     pub sck: AnyPin<'a>,
     pub mosi: AnyPin<'a>,
     pub miso: AnyPin<'a>,
@@ -906,7 +906,7 @@ mod devices {
             // (the freeze only bites at the first CS assert, downstream). Not
             // via `sdspi::sd_init` — that fork must not enter the BSP graph.
             //
-            // `SpiDmaBus::write` here is the inherent BLOCKING method: it returns
+            // `SpiDma::write` here is the inherent BLOCKING method: it returns
             // `Result`, not a `Future`, and drives the DMA transfer to completion
             // (~200 µs at 400 kHz for this one-time idle). Load-bearing: if `bus`
             // ever becomes a type whose `write` yields a future, this must be
@@ -934,7 +934,7 @@ mod devices {
 
     #[cfg(feature = "cores3")]
     impl Spi2Resources<'static> {
-        /// Bring up the display **only** on a descriptor-backed `SpiDmaBus`, with
+        /// Bring up the display **only** on a descriptor-backed `SpiDma`, with
         /// no SD-card path. The DMA buffers are supplied by the app (TX sized to
         /// the display stripe; RX unused by a write-only panel). DC is a plain
         /// `Output` on GPIO35 — a configured output routes the pad, unlike
@@ -963,11 +963,17 @@ mod devices {
             // display-only today, so nothing contends — but leaving one raw
             // would mean the place that skips the arbiter is the one nobody
             // re-checks when a second bus user appears.
-            let device = FairSpiDevice::new_display(SpiDeviceWithConfig::new(
-                bus,
-                display_cs,
-                display_config(),
-            ));
+            //
+            // `new`, NOT `new_display`: on THIS path DC is the real `Output`
+            // above, driven directly by `SpiInterface`. `new_display` sets
+            // `applies_dc`, which re-drives GPIO35 from `Gpio35Dc`'s recorded
+            // level on every transaction — and that recorder is only written by
+            // the shared path's `Gpio35Dc`, which this path never constructs. It
+            // therefore stays at its initial value forever and pins DC to one
+            // level, so every init command is clocked in as data and the panel
+            // never comes up: black screen, while flush ops still count.
+            let device =
+                FairSpiDevice::new(SpiDeviceWithConfig::new(bus, display_cs, display_config()));
             let di = SpiInterface::new(device, dc);
             let display = display::init_ili9342c(di).await?;
             Ok(DisplayBus { display })
@@ -976,7 +982,7 @@ mod devices {
 
     #[cfg(feature = "fire27")]
     impl Spi2Resources<'static> {
-        /// Bring up the display **only** on a descriptor-backed `SpiDmaBus`, with
+        /// Bring up the display **only** on a descriptor-backed `SpiDma`, with
         /// no SD-card path. The DMA buffers are supplied by the app (TX sized to
         /// the display stripe; RX unused by a write-only panel). The panel is
         /// reset via its GPIO RST pin; the backlight (GPIO32) is driven high on

@@ -44,11 +44,11 @@ use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Timer};
-use oxivgl::display::LvglBuffers;
+use oxivgl::display::{Buffers, LvglBuffers};
 use oxivgl::flush_pipeline::{SemaphoreFlushSync, flush_frame_buffer, set_flush_sync};
 use oxivgl::view::{NavAction, RenderConfig, Ui, View};
 use oxivgl::widgets::{Align, Arc, Label, Obj, WidgetError};
-use static_cell::make_static;
+use static_cell::{StaticCell, make_static};
 
 m5stack_core::app_desc!();
 
@@ -127,29 +127,67 @@ async fn app_task() -> ! {
 // --- thread entries: each runs an executor and never returns ---------------
 
 #[embassy_executor::task]
-async fn render_task() -> ! {
+async fn flush_task() -> ! {
+    flush_frame_buffer(DISPLAY.receive().await).await
+}
+
+/// Drive `lv_timer_handler` from the executor's IDLE hook, not from a task.
+///
+/// The redraw blocks — with a `SemaphoreFlushSync` it waits in the scheduler
+/// for the panel transfer — and a blocking step inside an async task would
+/// stall every other task on that executor. `on_idle` is the one place the
+/// executor has already decided it has nothing to poll, so blocking there
+/// costs nothing that was runnable.
+///
+/// esp-rtos only calls the hook when the thread flag is clear, i.e. when it
+/// would otherwise sleep, and it runs before `flags.wait()` — so a task woken
+/// *during* the redraw sets the flag and is polled immediately afterwards. No
+/// wakeup is lost.
+struct UiHooks(&'static Ui);
+
+impl esp_rtos::embassy::Callbacks for UiHooks {
+    fn before_poll(&mut self) {}
+
+    fn on_idle(&mut self) {
+        // Blocking, deliberately. See above.
+        self.0.refresh();
+    }
+}
+
+/// Render thread: an executor whose idle hook is the redraw, plus one async
+/// task for the event half (widget setup and `View::update`).
+///
+/// The split is oxivgl's: `run_events` never calls `lv_timer_handler`, so the
+/// only blocking LVGL step lives in the hook and the async side stays free to
+/// await. `Ui::init` and every later LVGL call still happen on this thread and
+/// nowhere else.
+extern "C" fn render_thread(_: *mut c_void) {
     static mut BUFS: LvglBuffers<{ LVGL_BUF_BYTES }> = LvglBuffers::new();
     // SAFETY: touched only here, before this thread takes sole ownership of
     // LVGL for the rest of the program.
     let bufs = unsafe { &mut *core::ptr::addr_of_mut!(BUFS) };
 
-    // `Ui::init` must run on this thread: every later LVGL call happens here.
-    Ui::init(SCREEN_W.into(), SCREEN_H.into(), bufs)
-        .run(
-            Sweep::default(),
-            RenderConfig::default().with_target_fps(TARGET_FPS),
-        )
-        .await
+    static UI: StaticCell<Ui> = StaticCell::new();
+    let ui: &'static Ui = UI.init(Ui::init(
+        SCREEN_W.into(),
+        SCREEN_H.into(),
+        Buffers::partial(bufs),
+    ));
+
+    let exec = make_static!(esp_rtos::embassy::Executor::new());
+    exec.run_with_callbacks(
+        |s| s.spawn(render_task(ui).expect("spawn render")),
+        UiHooks(ui),
+    )
 }
 
 #[embassy_executor::task]
-async fn flush_task() -> ! {
-    flush_frame_buffer(DISPLAY.receive().await).await
-}
-
-extern "C" fn render_thread(_: *mut c_void) {
-    let exec = make_static!(esp_rtos::embassy::Executor::new());
-    exec.run(|s| s.spawn(render_task().expect("spawn render")))
+async fn render_task(ui: &'static Ui) -> ! {
+    ui.run_events(
+        Sweep::default(),
+        RenderConfig::default().with_target_fps(TARGET_FPS),
+    )
+    .await
 }
 
 extern "C" fn flush_thread(_: *mut c_void) {
@@ -177,7 +215,8 @@ async fn main(spawner: Spawner) {
     sched::raise_app_executor();
 
     // (3) Threads, at the flush > render rungs of the ladder.
-    // SAFETY: both entries run an executor and never return.
+    // SAFETY: neither entry returns — flush runs an executor forever, render
+    // is the blocking LVGL loop itself.
     unsafe {
         sched::spawn(
             "ui-flush",

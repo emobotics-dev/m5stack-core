@@ -106,7 +106,7 @@ buttons = ["dep:async-button", "dep:embassy-time-04"]
 ble      = ["esp-radio/ble"]                                  # driver::radio::ble (BleRadio → BleConnector)
 wifi     = ["esp-radio/wifi"]                                 # driver::radio::wifi (controller + scan)
 wifi-sta = ["wifi", "dep:embassy-net"] # STA + DHCP embassy_net::Stack
-wifi-ap  = ["wifi", "dep:embassy-net"] # reserved for AP mode (not yet implemented)
+wifi-ap  = ["wifi"]                       # driver::radio::wifi::ApRadio (soft-AP, link layer)
 coex     = ["esp-radio/coex", "wifi", "ble"]                  # software WiFi/BLE coexistence (extra RAM)
 
 # --- Example-only (`ex-*`) — never enable these in an application ------------
@@ -145,6 +145,9 @@ ex-sd        = []
 ex-coex      = ["coex"]
 ex-multicore = ["multicore"]
 ex-probes    = []
+# Two-board WiFi pair (examples/wifi_pair.rs): AP on one target, STA on the
+# other. Needs both modes because one source builds both roles.
+ex-wifi-pair = ["wifi-ap", "wifi-sta"]
 # Scheduling variants of the lvgl_sched harness (#63) — see docs/lvgl-ui-performance.md.
 ex-ui-thread       = []
 ex-ui-flush-thread = ["ex-ui-thread"]
@@ -156,25 +159,34 @@ ex-ui-app-core     = ["ex-ui-flush-thread"]
 # example builds are redirected to the emobotics fork (a coherent snapshot of
 # the same versions, plus SPI/DMA patches the examples need) via the rev-pinned
 # [patch.crates-io] below, which `cargo publish` ignores.
-esp-alloc           = { version = "=0.10.0", optional = true }
-esp-hal             = { version = "=1.1.2", features = ["unstable"] }
-esp-radio           = { version = "=0.18.0", features = ["esp-alloc", "unstable"] }
-esp-sync            = { version = "=0.2.1" }
+esp-alloc           = { version = "=0.11.0", optional = true }
+esp-hal             = { version = "=1.2.0-rc.0", features = ["unstable"] }
+esp-radio           = { version = "=1.0.0-beta.0", features = ["esp-alloc", "unstable"] }
+esp-sync            = { version = "=0.3.0" }
 # Bootloader integration — needed only by the `heap` feature: `init_heap`'s
 # `#[ram(reclaimed)]` region requires the esp-idf bootloader crate in the graph
 # (it also backs the future `app_desc!`). Stock for publish; patched to the fork
 # below for local/example builds so it unifies with the examples' copy (a
 # `links` crate must resolve to a single version).
-esp-bootloader-esp-idf = { version = "=0.5.0", optional = true }
+esp-bootloader-esp-idf = { version = "=0.6.0", optional = true }
 # Multicore harness only (board::run_app_core): esp-rtos's embassy
 # InterruptExecutor. Stock for publish, patched to the fork below for local
 # builds so it unifies with the examples' copy.
-esp-rtos             = { version = "=0.3.0", optional = true, features = ["embassy"] }
-# Pinned (and referenced via `use esp_rom_sys as _` in lib.rs so it survives
-# `cargo package`): esp-hal 1.1.0 calls esp_rom_sys::init_syscall_table, added
-# in 0.1.4, but only constrains it to ~0.1 — without this pin a stock resolve
-# drifts to 0.1.1 (which lacks the function) and esp-hal fails to compile.
-esp-rom-sys         = { version = "=0.1.4" }
+esp-rtos             = { version = "=0.4.0", optional = true, features = ["embassy"] }
+# A FLOOR, not a pin, and the difference is the whole point (referenced via
+# `use esp_rom_sys as _` in lib.rs so it survives `cargo package`).
+#
+# esp-hal calls APIs added in point releases — 1.1.0 wanted `init_syscall_table`
+# from 0.1.4 — while constraining only `~0.1`, so a bare resolve can drift below
+# what it compiles against. Hence a floor.
+#
+# It must not be an `=` pin, because the two graphs disagree on the exact
+# version and both have to resolve: published `esp-radio 1.0.0-beta.0` requires
+# `esp-rom-sys =0.1.4`, while the fork ships 0.1.5. `=0.1.5` builds locally —
+# `[patch]` hides the clash — and is UNRESOLVABLE for a registry consumer, which
+# only `cargo package` reveals. A floor satisfies both: stock takes the 0.1.4
+# esp-radio demands, local takes the fork's 0.1.5.
+esp-rom-sys         = { version = ">=0.1.4, <0.2" }
 
 # embedded-hal family
 embedded-hal        = "1.0.0"
@@ -219,17 +231,31 @@ thiserror-no-std    = "2.0.2"
 # not the floating `local` branch, so builds are reproducible. `cargo publish`
 # ignores [patch], so downstream consumers resolve the stock crates.io versions.
 [patch.crates-io]
-esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
-esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
-esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
-esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
-esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
-esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
-esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
+esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
 # oxivgl's `rtos-sem` asks for the crates.io release; the examples use the fork.
 # Without this they resolve to two crates and the semaphore handle oxivgl returns
 # is a different type from the one esp-rtos registers.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+# INTERIM — remove once oxivgl 0.9.0 is on crates.io, then bump the dev-dep
+# below to it. Published oxivgl 0.8.0 requires `esp-hal ^1.1.0`, which cannot
+# select the 1.2.0-rc.0 pre-release, and it is an *unconditional* dev-dependency
+# (cargo forbids optional dev-deps), so 0.8.0 blocks every example target — not
+# just the LVGL ones. Both halves must come from the one source or the
+# `oxivgl_render_scratch_*` C-to-Rust hooks drift apart and the lvgl example
+# fails to link, which is why oxivgl-sys is patched alongside it.
+#
+# oxivgl **master**: #13 (esp-hal 1.2) and #14 (the async render-loop split).
+# The LVGL examples here take `Buffers::partial(..)` — SPI stripes, which is how
+# both panels are driven — and run LVGL on a native render thread, never on an
+# embassy task, which is what oxivgl's entry points now require.
+oxivgl     = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "e9f1ebbd3ac6c83b057279f75dc7b6a31630420c" }
+oxivgl-sys = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "e9f1ebbd3ac6c83b057279f75dc7b6a31630420c" }
 
 [workspace]
 # `m5stack-core-build` is a HOST crate, and a member — including an implicit one,
@@ -279,6 +305,11 @@ path = "examples/m5go.rs"
 [[example]]
 name = "wifi_sta"
 path = "examples/wifi_sta.rs"
+
+[[example]]
+name = "wifi_pair"
+path = "examples/wifi_pair.rs"
+required-features = ["ex-wifi-pair"]
 
 [[example]]
 name = "psram_split"
@@ -381,17 +412,17 @@ oxivgl-sys           = { workspace = true }
 
 [workspace.dependencies]
 # esp-hal family (emobotics fork, pinned rev)
-esp-alloc            = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58", features = ["internal-heap-stats"] }
-esp-backtrace        = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58", features = ["panic-handler", "custom-halt", "colors", "println"] }
-esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
-esp-hal              = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58", features = ["unstable"] }
-esp-println          = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58", features = ["log-04", "colors", "timestamp"], default-features = false }
-esp-rtos             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58", features = ["embassy", "esp-radio"] }
+esp-alloc            = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837", features = ["internal-heap-stats"] }
+esp-backtrace        = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837", features = ["panic-handler", "custom-halt", "colors", "println"] }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+esp-hal              = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837", features = ["unstable"] }
+esp-println          = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837", features = ["log-04", "colors", "timestamp"], default-features = false }
+esp-rtos             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837", features = ["embassy", "esp-radio"] }
 # Native threads and semaphores. esp-rtos exposes neither on its own surface —
 # these are the primitives esp-radio's WiFi/BT internals use, registered by
 # `esp_rtos::start()`. Examples only: the library must stay crates.io-resolvable.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
-esp-sync             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5b6af0843022d56f871c471b0edb41edd2435a58" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
+esp-sync             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7e8b0b9c6462761084b9ee4057f412cb397e4837" }
 # CoreS3 logging/panic (USB-Serial-JTAG)
 panic-halt           = "1.0.0"
 rtt-target           = { version = "0.6.2", features = ["log"] }
@@ -405,37 +436,16 @@ embassy-time         = "0.5.1"
 # Display
 embedded-graphics    = "0.8.2"
 lcd-async            = "0.1.3"
-# BLE (coex). Held at 0.6 because esp-radio 0.18's BleConnector implements the
-# bt-hci **0.8** traits while trouble-host 0.7 requires **0.9**. Verified by
-# attempting the bump AND porting the demo, rather than by reading:
+# BLE (coex). Moved to 0.7 with the esp-hal 1.2 port: the hold here was never
+# about trouble-host itself but about bt-hci, and esp-radio 1.0.0-beta.0 (fork
+# `local-main`) links bt-hci **0.9**, which is what 0.7 requires. Under the old
+# esp-radio the two versions compiled side by side and surfaced as
+# `expected FromHciBytesError, found FromHciBytesError`.
 #
-#   - cargo resolves 0.7 happily and compiles bt-hci 0.8.1 and 0.9.0 side by
-#     side (semver-incompatible, so coexisting is legal). It is NOT a
-#     resolution failure, which is what makes this worth writing down.
-#   - the first errors are trouble-host 0.7's own API changes, and they are a
-#     red herring: `HostResources` gained the controller as its FIRST generic
-#     (`<C, P, CONNS, CHANNELS, ADV_SETS = 1, BONDS = 10>`), so the old
-#     `HostResources<DefaultPacketPool, 1, 1>` put the pool in the controller
-#     slot and produced a bogus `StaticPacketPool: ControllerCmdSync` error.
-#   - with the port applied (`HostResources<_, DefaultPacketPool, 1, 1>`,
-#     `.build()` → `Stack`, then `stack.runner()` / `stack.central()` instead
-#     of destructuring a `Host`), the REAL blocker appears and is unambiguous:
-#         BleConnector<'_>: bt_hci::transport::Transport is not satisfied
-#         BleConnectorError: From<bt_hci::FromHciBytesError> is not satisfied
-#           help: expected `bt_hci::FromHciBytesError`,
-#                    found `bt_hci::FromHciBytesError`
-#     Identical paths on both sides is the two-versions-of-one-crate signature.
-#
-# So the bump is gated on esp-radio moving to bt-hci 0.9 — nothing on our side
-# unblocks it, and the ble.rs port above is the whole of the other half.
-#
-# And it is esp-RADIO that gates it, not esp-hal: esp-radio 0.18.0 asks for
-# `esp-hal ~1.1.0-rc.0`, which 1.1.2 already satisfies. Re-checked 2026-08-22,
-# **no published esp-radio uses bt-hci 0.9** — 0.18.0 is the newest stable and
-# even the 1.0.0-beta.0 prerelease still requires `bt-hci ^0.8.0` (and
-# `esp-hal ~1.1.0`). There is nothing newer to move to yet; re-check esp-radio,
-# not esp-hal, when revisiting this.
-trouble-host         = { version = "0.6.0", features = ["default-packet-pool-mtu-255", "scan", "derive"] }
+# Note the fork leads its own release here: the *published* 1.0.0-beta.0 still
+# declares `bt-hci ^0.8`, so this pairing holds for local/example builds (the
+# only place trouble-host is used) and not for a registry consumer.
+trouble-host         = { version = "0.7.0", features = ["default-packet-pool-mtu-255", "scan", "derive"] }
 # LVGL (lvgl feature, demos only). Taken as a matched pair from one source:
 # oxivgl-sys emits `oxivgl_render_scratch_*` C→Rust hooks whose Rust side lives in
 # oxivgl, so resolving the two halves separately drifts them apart and the lvgl

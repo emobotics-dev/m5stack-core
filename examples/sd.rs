@@ -27,7 +27,7 @@ use crate::common::helpers::{STRIP_BYTES, draw_panel};
 use embassy_executor::Spawner;
 use embassy_time::{Delay, Duration, Timer};
 use esp_hal::{
-    dma::{DmaRxBuf, DmaTxBuf},
+    dma::{DmaRxBuf, DmaTxBuf, aligned::DmaAlignedMut},
     dma_buffers,
     spi::{Mode, master::Config as SpiConfig},
     time::Rate,
@@ -115,8 +115,16 @@ async fn main(spawner: Spawner) {
     // strip. `into_parts` keeps the bus exclusive for the SD pre-init clocks;
     // `finish` then shares it + brings up the display.
     let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(512, STRIP_BYTES);
-    let dma_rx = DmaRxBuf::new(rx_descriptors, rx_buffer).expect("DMA rx");
-    let dma_tx = DmaTxBuf::new(tx_descriptors, tx_buffer).expect("DMA tx");
+    let dma_rx = DmaRxBuf::new(
+        DmaAlignedMut::new(rx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(rx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("DMA rx");
+    let dma_tx = DmaTxBuf::new(
+        DmaAlignedMut::new(tx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(tx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("DMA tx");
 
     let (parts, card_cs) = board.spi2.into_parts(dma_rx, dma_tx).expect("SPI2 parts");
 

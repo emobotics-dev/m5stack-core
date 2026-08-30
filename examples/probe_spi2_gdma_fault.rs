@@ -58,10 +58,9 @@ mod common;
 use crate::common::{board, shim};
 use embassy_executor::Spawner;
 use esp_hal::{
-    dma::DmaTxBuf,
+    dma::{DmaTxBuf, aligned::DmaAlignedMut},
     dma_buffers,
     gpio::AnyPin,
-    interrupt::software::SoftwareInterruptControl,
     peripherals::{DMA, DMA_CH0, SPI2, SYSTEM},
     spi::{
         Mode,
@@ -147,9 +146,8 @@ async fn main(_spawner: Spawner) {
     let p = board::init();
 
     let tg0 = TimerGroup::new(p.TIMG0);
-    let sw_int = SoftwareInterruptControl::new(p.SW_INTERRUPT);
     mem::init_heap(HeapProfile::Default);
-    esp_rtos::start(AnyTimer::from(tg0.timer0), sw_int.software_interrupt0);
+    esp_rtos::start(AnyTimer::from(tg0.timer0), p.FROM_CPU_INTR0);
     let _console = shim::init_console(_spawner, board::console_serial(p.USB_DEVICE));
 
     log::info!("#17 SPI2/GDMA fault-termination probe on {}", board::NAME);
@@ -198,7 +196,11 @@ async fn run_round(round: u32) {
 
     let (_rx_buffer, _rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(TX_LEN);
     tx_buffer.fill(0xA5);
-    let tx = DmaTxBuf::new(tx_descriptors, tx_buffer).expect("tx dma buf");
+    let tx = DmaTxBuf::new(
+        DmaAlignedMut::new(tx_descriptors).expect("dma_buffers! is DMA-aligned"),
+        DmaAlignedMut::new(tx_buffer).expect("dma_buffers! is DMA-aligned"),
+    )
+    .expect("tx dma buf");
 
     log::info!("Part 1: inducing a TX underrun via GDMA_OUT_LINK_CH{DMA_CHANNEL}.OUTLINK_STOP");
     log::info!(
@@ -207,7 +209,7 @@ async fn run_round(round: u32) {
     );
     drain().await;
 
-    let xfer = match spi_dma.write(TX_LEN, tx) {
+    let xfer = match spi_dma.write_buffer(TX_LEN, tx) {
         Ok(x) => x,
         Err((e, _s, _t)) => {
             log::error!("round {round}: write start failed: {e:?}");

@@ -51,7 +51,6 @@ use embassy_executor::Spawner;
 use esp_hal::{
     dma::{BurstConfig, Mem2Mem},
     dma_descriptors,
-    interrupt::software::SoftwareInterruptControl,
     timer::{AnyTimer, timg::TimerGroup},
 };
 use m5stack_core::mem::{self, HeapProfile};
@@ -79,9 +78,8 @@ async fn main(spawner: Spawner) {
     let p = board::init();
 
     let tg0 = TimerGroup::new(p.TIMG0);
-    let sw_int = SoftwareInterruptControl::new(p.SW_INTERRUPT);
     mem::init_heap(HeapProfile::Default);
-    esp_rtos::start(AnyTimer::from(tg0.timer0), sw_int.software_interrupt0);
+    esp_rtos::start(AnyTimer::from(tg0.timer0), p.FROM_CPU_INTR0);
     let _console = shim::init_console(spawner, board::console_serial(p.USB_DEVICE));
 
     log::info!("#19 GDMA clear_all() completeness probe on {}", board::NAME);

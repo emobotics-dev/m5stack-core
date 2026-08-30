@@ -131,7 +131,7 @@ impl TouchButtons {
                 }
                 Err(e) => {
                     attempts += 1;
-                    if attempts <= 3 || attempts % 50 == 0 {
+                    if attempts <= 3 || attempts.is_multiple_of(50) {
                         warn!("FT6336U probe #{}: {:?}", attempts, e);
                     }
                 }
