@@ -19,7 +19,7 @@ pub mod spi2;
 use esp_hal::{
     peripherals::{
         CPU_CTRL, FLASH, FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR,
-        Peripherals,
+        Peripherals, RTC_TIMER,
     },
     timer::AnyTimer,
 };
@@ -53,7 +53,7 @@ pub struct SystemResources<'a> {
     pub timer1_0: AnyTimer<'a>,
     pub timer1_1: AnyTimer<'a>,
     pub cpu_ctrl: CPU_CTRL<'a>,
-    /// RTC peripheral — hardware watchdog backstop, RTC time.
+    /// RTC peripheral — RTC domain registers (reset reason, RTC-fast memory).
     pub lpwr: LPWR<'a>,
     /// Internal SPI flash — what `esp_storage::FlashStorage::new` takes, so a
     /// consumer can persist settings in its own partition.
@@ -65,6 +65,14 @@ pub struct SystemResources<'a> {
     /// schedule, and it is why this is a peripheral rather than a convenience
     /// method.
     pub flash: FLASH<'a>,
+    /// RTC timer singleton — what `Rtc::new` takes as of esp-hal 1.2, which
+    /// split it out of `LPWR`. Handed out separately because the two are now
+    /// distinct peripherals: a consumer arming the production RWDT
+    /// ([`crate::io::watchdog`]) needs THIS, while `lpwr` still covers the
+    /// RTC-domain registers. Before 1.2 `Rtc::new(lpwr)` covered both, so a
+    /// board that only exposed `lpwr` silently stopped being able to build an
+    /// `Rtc` at all.
+    pub rtc_timer: RTC_TIMER<'a>,
 }
 
 /// The chip's four `FROM_CPU_INTRn` singletons, grouped so [`SystemResources`]
