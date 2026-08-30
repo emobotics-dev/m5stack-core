@@ -48,8 +48,8 @@ core|both|greyscale|20||greyscale: 32 neutral steps drawn
 core|both|i2c_scan|25||I2C scan 0x08..0x77:
 core|both|psram_split|25||[psram] PASS (idle)
 core|both|multicore|25|ex-multicore|[APP core] tick
+core|both|lvgl_threads|45|ex-lvgl|app task alive:
 ui|both|lvgl|45|ex-lvgl|Display initialized
-ui|both|lvgl_threads|45|ex-lvgl|app task alive:
 wifi|both|wifi_sta|45||WiFi: got IP
 "
 

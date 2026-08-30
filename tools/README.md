@@ -85,10 +85,16 @@ tools/hil-smoke.sh --set all
 
 | set | cases | needs |
 |---|---|---|
-| `core` | `display`, `greyscale`, `i2c_scan`, `psram_split`, `multicore` | nothing |
-| `ui` | `lvgl` | — (pays the LVGL C build) |
+| `core` | `display`, `greyscale`, `i2c_scan`, `psram_split`, `multicore`, `lvgl_threads` | nothing |
+| `ui` | `lvgl` | — |
 | `wifi` | `wifi_sta` | `WIFI_SSID` / `WIFI_PASSWORD` exported |
 | `all` | all of the above | the above |
+
+`lvgl_threads` is in the **default** set, not behind `--set ui`, because the
+threaded render pipeline is the pattern applications are built on: a render
+thread, a flush thread, and app work that must not be delayed by either. If it
+regresses, everything built on this BSP regresses. It costs the LVGL C build,
+and that is worth paying on every pass.
 
 **A case passes because the board said so.** Each row names a line the board
 must print, which is handed to the harness as `--until` — and the harness fails

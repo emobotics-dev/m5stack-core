@@ -114,8 +114,11 @@ tools/hil-smoke.sh                        # a curated set, both boards, asserted
 ```
 
 **`tools/hil-smoke.sh` is the regression pass** — `display`, `greyscale`,
-`i2c_scan`, `psram_split` and `multicore` on both boards, each asserting a line
-the board must print (`--set ui` adds lvgl, `--set wifi` needs `WIFI_SSID`).
+`i2c_scan`, `psram_split`, `multicore` and **`lvgl_threads`** on both boards,
+each asserting a line the board must print (`--set ui` adds the `lvgl` demo,
+`--set wifi` needs `WIFI_SSID`). The threaded renderer is in the default set
+deliberately: it is the pattern applications are built on, so a regression
+there is a regression for every consumer.
 Run it after touching anything board-level; a case passes because the board
 emitted its own evidence, not because flashing returned 0.
 
