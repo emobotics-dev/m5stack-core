@@ -250,12 +250,12 @@ esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", 
 # `oxivgl_render_scratch_*` C-to-Rust hooks drift apart and the lvgl example
 # fails to link, which is why oxivgl-sys is patched alongside it.
 #
-# Points at oxivgl **master**, where the esp-hal 1.2 bump merged
-# (emobotics/oxivgl#13). That branch also carries the `Ui::init`/`Buffers`
-# redesign, so the LVGL examples here take `Buffers::partial(..)` — SPI stripes,
-# which is what both panels are driven with.
-oxivgl     = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "1e1c43826f28a98e768a3a08b7a68a7f4a334c32" }
-oxivgl-sys = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "1e1c43826f28a98e768a3a08b7a68a7f4a334c32" }
+# oxivgl **master**: #13 (esp-hal 1.2) and #14 (the async render-loop split).
+# The LVGL examples here take `Buffers::partial(..)` — SPI stripes, which is how
+# both panels are driven — and run LVGL on a native render thread, never on an
+# embassy task, which is what oxivgl's entry points now require.
+oxivgl     = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "e9f1ebbd3ac6c83b057279f75dc7b6a31630420c" }
+oxivgl-sys = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "e9f1ebbd3ac6c83b057279f75dc7b6a31630420c" }
 
 [workspace]
 # `m5stack-core-build` is a HOST crate, and a member — including an implicit one,
