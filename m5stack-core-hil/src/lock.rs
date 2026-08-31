@@ -360,10 +360,19 @@ mod tests {
 
     use super::*;
 
+    /// Unique by creation, not by name: a pid is namespace-local, so two
+    /// containers sharing `/tmp` can both be pid N.
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("hil-lock-test-{}-{}", process::id(), name));
-        let _ = fs::remove_dir_all(&d);
-        d
+        let base = std::env::temp_dir();
+        for n in 0u32.. {
+            let d = base.join(format!("hil-lock-test-{}-{}-{}", process::id(), name, n));
+            match fs::create_dir(&d) {
+                Ok(()) => return d,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create scratch dir {}: {e}", d.display()),
+            }
+        }
+        unreachable!("u32 exhausted while finding a free scratch directory")
     }
 
     #[test]
