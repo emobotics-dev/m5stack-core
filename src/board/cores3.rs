@@ -378,6 +378,8 @@ impl Board {
             timer1_1: AnyTimer::from(tg1.timer1),
             cpu_ctrl: peripherals.CPU_CTRL,
             lpwr: peripherals.LPWR,
+            flash: peripherals.FLASH,
+            rtc_timer: peripherals.RTC_TIMER,
         };
 
         Board {
