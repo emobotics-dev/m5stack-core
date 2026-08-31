@@ -18,7 +18,8 @@ pub mod spi2;
 
 use esp_hal::{
     peripherals::{
-        CPU_CTRL, FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR, Peripherals,
+        CPU_CTRL, FLASH, FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR,
+        Peripherals,
     },
     timer::AnyTimer,
 };
@@ -54,6 +55,16 @@ pub struct SystemResources<'a> {
     pub cpu_ctrl: CPU_CTRL<'a>,
     /// RTC peripheral — hardware watchdog backstop, RTC time.
     pub lpwr: LPWR<'a>,
+    /// Internal SPI flash — what `esp_storage::FlashStorage::new` takes, so a
+    /// consumer can persist settings in its own partition.
+    ///
+    /// Handed out rather than kept because the BSP has no opinion about what
+    /// belongs in flash. Note the cost that comes with it: on a dual-core part
+    /// an erase requires the other core to stop fetching from flash, so a write
+    /// parks it for tens of milliseconds. That is the caller's problem to
+    /// schedule, and it is why this is a peripheral rather than a convenience
+    /// method.
+    pub flash: FLASH<'a>,
 }
 
 /// The chip's four `FROM_CPU_INTRn` singletons, grouped so [`SystemResources`]
