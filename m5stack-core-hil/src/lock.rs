@@ -360,10 +360,31 @@ mod tests {
 
     use super::*;
 
+    /// Held by whoever forks, and by whoever asserts a lock was released.
+    ///
+    /// `fork` duplicates the fd table and `flock` lives on the open file
+    /// description, so until the child `exec`s a released lock still reads as
+    /// held. `O_CLOEXEC` cannot close that window.
+    static NO_FORK_WHILE_ASSERTING_RELEASE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Poisoning is irrelevant here: the guarded data is `()`.
+    fn no_fork_guard() -> std::sync::MutexGuard<'static, ()> {
+        NO_FORK_WHILE_ASSERTING_RELEASE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Unique by creation, not by name: a pid is namespace-local, so two
+    /// containers sharing `/tmp` can both be pid N.
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("hil-lock-test-{}-{}", process::id(), name));
-        let _ = fs::remove_dir_all(&d);
-        d
+        let base = std::env::temp_dir();
+        for n in 0u32.. {
+            let d = base.join(format!("hil-lock-test-{}-{}-{}", process::id(), name, n));
+            match fs::create_dir(&d) {
+                Ok(()) => return d,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create scratch dir {}: {e}", d.display()),
+            }
+        }
+        unreachable!("u32 exhausted while finding a free scratch directory")
     }
 
     #[test]
@@ -421,6 +442,7 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "needs the kernel: a real flock(2) on a real file")]
     fn dropping_the_lock_frees_the_board() {
+        let _no_fork = no_fork_guard();
         let d = tmp("drop");
         let id = "AA:BB:CC:DD:EE:FF";
         drop(BoardLock::acquire(&d, id).expect("fresh"));
@@ -431,6 +453,7 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "needs the kernel: a real flock(2) on a real file")]
     fn a_panic_still_frees_the_board() {
+        let _no_fork = no_fork_guard();
         let d = tmp("panic");
         let id = "11:22:33:44:55:66";
         let r = std::panic::catch_unwind(|| {
@@ -462,6 +485,7 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "needs the kernel: spawns a holder process and SIGKILLs it")]
     fn a_sigkilled_holder_releases_the_board() {
+        let _no_fork = no_fork_guard();
         let d = tmp("sigkill");
         let id = "DE:AD:BE:EF:00:02";
         fs::create_dir_all(&d).expect("mkdir");
