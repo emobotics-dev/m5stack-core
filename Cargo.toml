@@ -39,6 +39,11 @@ test = false
 bench = false
 
 [features]
+# Board health reporting (`monitor`): scheduling latency, heap regions and
+# per-thread stack high-water. Identical module to `korvo1-bsp`'s, so the two
+# collapse when the BSPs re-unite.
+monitor = ["heap", "esp-alloc/internal-heap-stats"]
+
 # The `esp-bootloader-esp-idf?/<chip>` arms only bite when the optional dep is
 # already on (via `heap`) — `init_heap`'s `#[ram(reclaimed)]` region needs the
 # esp-idf bootloader crate in the graph; a heap-free build never pulls it.
