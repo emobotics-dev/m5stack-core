@@ -41,22 +41,25 @@ pub const WARN_US: u32 = match option_env!("BSP_LATENCY_WARN_US") {
     None => 5_000,
 };
 
-/// Shortest gap between two immediate warnings, µs.
-///
-/// The immediate line answers "during **what**" -- it lands in the console next
-/// to whatever was running. But one stall arrives with company, and a line per
-/// late wake turns a pile-up into a flood that costs more latency than it
-/// reports. So: the first offender each second is named, the rest are counted.
-const WARN_EVERY_US: u32 = 1_000_000;
+/// Violations kept for the monitor to format; the probe writes only integers,
+/// because `core::fmt` is what a log call costs and running it on the measured
+/// path taxes exactly what it reports.
+const KEEP: usize = 4;
 
-/// Last immediate warning, as a 32-bit µs tick.
+/// One violation: how late, and who held us if anyone could say.
 ///
-/// Truncated because 32-bit targets have no 64-bit atomics; `wrapping_sub`
-/// recovers the true gap modulo 2^32 µs (~71 min), far above a one-second
-/// limit. Relaxed: a race costs at worst one extra line.
-static LAST_WARN_US: AtomicU32 = AtomicU32::new(0);
-/// Breaches counted but not printed, so the summary says what was swallowed.
+/// `holder == UNATTRIBUTED` is not a gap in the record, it is a finding: no
+/// task poll and no thread switch overran, so whatever held the CPU is outside
+/// what this can see -- an interrupt handler, a radio blob, a flash stall. That
+/// distinction is the difference between "our code blocked" and "something took
+/// the core from us", and only the instrument can draw it.
+pub const UNATTRIBUTED: u32 = 0;
+
+static WORST_US: [AtomicU32; KEEP] = [const { AtomicU32::new(0) }; KEEP];
+static WORST_WHO: [AtomicU32; KEEP] = [const { AtomicU32::new(0) }; KEEP];
+/// Violations past [`WARN_US`] that did not fit in [`WORST_US`].
 static SUPPRESSED: AtomicU32 = AtomicU32::new(0);
+
 static LATENCY: Latency = Latency::new();
 
 /// Lateness accumulator. Plain relaxed atomics: the probe writes, the summary
@@ -92,16 +95,41 @@ impl Latency {
             return;
         }
         self.over_warn.fetch_add(1, Relaxed);
-        #[expect(clippy::cast_possible_truncation, reason = "see LAST_WARN_US")]
-        let now = Instant::now().as_micros() as u32;
-        if now.wrapping_sub(LAST_WARN_US.load(Relaxed)) >= WARN_EVERY_US {
-            LAST_WARN_US.store(now, Relaxed);
-            warn!("latency: {us}us late (>{WARN_US}us)");
-        } else {
-            SUPPRESSED.fetch_add(1, Relaxed);
-        }
+        record_violation(us, current_holder());
     }
 }
+
+/// Keep the worst few violations of this window, without formatting anything.
+///
+/// Relaxed throughout: a race loses one sample from a set that already reports
+/// how many it dropped, which is cheaper than a lock on this path.
+fn record_violation(us: u32, who: u32) {
+    for (slot, owner) in WORST_US.iter().zip(WORST_WHO.iter()) {
+        if slot.load(Relaxed) < us {
+            slot.store(us, Relaxed);
+            owner.store(who, Relaxed);
+            return;
+        }
+    }
+    SUPPRESSED.fetch_add(1, Relaxed);
+}
+
+/// Take the kept violations, worst first, clearing them for the next window.
+fn drain_violations() -> [(u32, u32); KEEP] {
+    core::array::from_fn(|i| (WORST_US[i].swap(0, Relaxed), WORST_WHO[i].swap(0, Relaxed)))
+}
+
+/// Who is running right now, or [`UNATTRIBUTED`].
+///
+/// Zero until an executor or scheduler trace hook feeds it, which is the honest
+/// answer meanwhile: unattributed.
+fn current_holder() -> u32 {
+    HOLDER.load(Relaxed)
+}
+
+/// Set by the executor's or scheduler's trace hooks, when the application
+/// enables them. One relaxed store per poll or switch.
+pub static HOLDER: AtomicU32 = AtomicU32::new(UNATTRIBUTED);
 
 /// One reading of the lateness counters. Every field is consumed: reading
 /// starts a new window, so two readers would each see part of it.
@@ -115,7 +143,7 @@ pub struct LatencyReport {
     pub mean_us: u32,
     pub max_us: u32,
     pub over_warn: u32,
-    /// Of `over_warn`, how many the rate limit did not print.
+    /// Of `over_warn`, how many did not fit in the kept set.
     pub unlogged: u32,
     pub over_20ms: u32,
 }
@@ -191,7 +219,17 @@ pub trait SystemMonitor {
         let (woke, want, mean, max) = (l.wakeups, l.expected, l.mean_us, l.max_us);
         let (over, hidden, big) = (l.over_warn, l.unlogged, l.over_20ms);
         debug!("latency: {woke}/{want} wakeups, mean {mean}us, max {max}us");
-        debug!("latency: >{WARN_US}us {over} ({hidden} unlogged), >20ms {big}");
+        debug!("latency: >{WARN_US}us {over} ({hidden} unrecorded), >20ms {big}");
+        // One line, however many violations: the worst of them, with holders.
+        // Formatting lives here and not on the measured path, and the line
+        // count per second is bounded by construction rather than by a timer.
+        for (us, who) in drain_violations().into_iter().filter(|(us, _)| *us > 0) {
+            if who == UNATTRIBUTED {
+                warn!("latency: {us}us late, holder unattributed (not a task or thread)");
+            } else {
+                warn!("latency: {us}us late, holder {who:#x}");
+            }
+        }
         let heap = esp_alloc::HEAP.stats();
         debug!("heap: {heap}");
         self.thread_stacks(&mut |base, used, size| {
