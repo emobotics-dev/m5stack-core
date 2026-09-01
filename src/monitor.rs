@@ -48,6 +48,9 @@ const KEEP: usize = 4;
 
 static WORST_US: [AtomicU32; KEEP] = [const { AtomicU32::new(0) }; KEEP];
 static WORST_WHO: [AtomicU32; KEEP] = [const { AtomicU32::new(0) }; KEEP];
+/// Which executor ran the kept poll. A long poll only delays its OWN executor:
+/// a thread that blocks inside a poll is off the run queue, holding nothing.
+static WORST_EXEC: [AtomicU32; KEEP] = [const { AtomicU32::new(0) }; KEEP];
 /// Over-long polls seen this window, whether or not one was kept.
 static BLOCKS: AtomicU32 = AtomicU32::new(0);
 
@@ -59,7 +62,7 @@ static SUPPRESSED: AtomicU32 = AtomicU32::new(0);
 const EXECUTORS: usize = 4;
 
 /// When the poll now running on each executor began.
-#[cfg(feature = "exec-trace")]
+#[cfg(any(feature = "exec-trace", feature = "rtos-trace"))]
 /// Set once [`latency_probe`] runs, gating the trace hooks.
 ///
 /// They read the clock, and the executor polls before a board has necessarily
@@ -76,10 +79,26 @@ static POLL_START_US: [AtomicU32; EXECUTORS] = [const { AtomicU32::new(0) }; EXE
 
 /// A 32-bit µs tick. It wraps every ~71 min, and `wrapping_sub` still gives a
 /// correct elapsed for anything shorter -- which every poll is.
-#[cfg(feature = "exec-trace")]
+#[cfg(any(feature = "exec-trace", feature = "rtos-trace"))]
 fn tick_us() -> u32 {
     u32::try_from(Instant::now().as_micros() % (1 << 32)).unwrap_or(0)
 }
+
+/// Threads whose CPU time is accounted; ids are claimed on first switch-in.
+#[cfg(feature = "rtos-trace")]
+const THREADS: usize = 8;
+
+/// esp-rtos trace id per slot, and the CPU µs each has used this window.
+#[cfg(feature = "rtos-trace")]
+static THREAD_ID: [AtomicU32; THREADS] = [const { AtomicU32::new(0) }; THREADS];
+#[cfg(feature = "rtos-trace")]
+static THREAD_US: [AtomicU32; THREADS] = [const { AtomicU32::new(0) }; THREADS];
+
+/// Slot of the thread on the CPU, biased by one so zero means "none".
+#[cfg(feature = "rtos-trace")]
+static CUR_THREAD: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "rtos-trace")]
+static CUR_SINCE: AtomicU32 = AtomicU32::new(0);
 
 static LATENCY: Latency = Latency::new();
 
@@ -123,7 +142,7 @@ impl Latency {
 /// Evicts the smallest kept sample, not the first one smaller: taking the first
 /// would drop a kept sample while empty slots remained.
 #[cfg(feature = "exec-trace")]
-fn record_block(us: u32, who: u32) {
+fn record_block(us: u32, who: u32, exec: usize) {
     BLOCKS.fetch_add(1, Relaxed);
     let mut min = 0;
     for i in 1..KEEP {
@@ -139,11 +158,16 @@ fn record_block(us: u32, who: u32) {
         SUPPRESSED.fetch_add(1, Relaxed);
     }
     WORST_WHO[min].store(who, Relaxed);
+    WORST_EXEC[min].store(u32::try_from(exec).unwrap_or(u32::MAX), Relaxed);
 }
 
 /// Take the kept violations, worst first, clearing them for the next window.
-fn drain_violations() -> [(u32, u32); KEEP] {
-    core::array::from_fn(|i| (WORST_US[i].swap(0, Relaxed), WORST_WHO[i].swap(0, Relaxed)))
+fn drain_violations() -> [(u32, u32, u32); KEEP] {
+    core::array::from_fn(|i| {
+        let us = WORST_US[i].swap(0, Relaxed);
+        let who = WORST_WHO[i].swap(0, Relaxed);
+        (us, who, WORST_EXEC[i].swap(0, Relaxed))
+    })
 }
 
 /// One reading of both counters. Every field is consumed: reading
@@ -195,7 +219,7 @@ pub fn latency_report() -> LatencyReport {
 /// on every consumer.
 pub async fn latency_probe() -> ! {
     let period = Duration::from_millis(PROBE_MS);
-    #[cfg(feature = "exec-trace")]
+    #[cfg(any(feature = "exec-trace", feature = "rtos-trace"))]
     ARMED.store(true, Relaxed);
     let mut next = Instant::now() + period;
     loop {
@@ -247,8 +271,15 @@ pub trait SystemMonitor {
         if blocks > 0 {
             debug!("block: {blocks} polls >{WARN_US}us ({hidden} unrecorded)");
         }
-        for (us, who) in drain_violations().into_iter().filter(|(us, _)| *us > 0) {
-            warn!("block: {us}us poll, task {who:#x}");
+        for (us, who, ex) in drain_violations().into_iter().filter(|(us, ..)| *us > 0) {
+            warn!("block: {us}us poll, task {who:#x}, executor {ex}");
+        }
+        #[cfg(feature = "rtos-trace")]
+        for (id, us) in THREAD_ID.iter().zip(THREAD_US.iter()) {
+            let (id, us) = (id.load(Relaxed), us.swap(0, Relaxed));
+            if us > 0 {
+                debug!("cpu: thread {id:#x} {us}us");
+            }
         }
         let heap = esp_alloc::HEAP.stats();
         debug!("heap: {heap}");
@@ -303,7 +334,7 @@ mod exec_trace {
         let Some(i) = slot(executor_id) else { return };
         let us = tick_us().wrapping_sub(POLL_START_US[i].load(Relaxed));
         if us > WARN_US {
-            record_block(us, task);
+            record_block(us, task, i);
         }
     }
 
@@ -322,3 +353,88 @@ mod exec_trace {
     #[unsafe(no_mangle)]
     extern "Rust" fn _embassy_trace_executor_idle(_executor_id: u32) {}
 }
+
+/// esp-rtos thread accounting: who actually had the CPU.
+///
+/// The executor hooks see embassy tasks only, so a holder that is a *thread*
+/// reads as unattributed. This closes that gap: every switch-in and switch-out
+/// adds the slice to that thread's bucket, and the report names the top ones.
+#[cfg(feature = "rtos-trace")]
+mod thread_trace {
+    use super::{ARMED, AtomicU32, CUR_SINCE, CUR_THREAD, Relaxed, THREAD_ID, THREAD_US, tick_us};
+
+    /// Claim a slot for `id`, or `None` when they are all taken.
+    fn slot(id: u32) -> Option<usize> {
+        for (i, seen) in THREAD_ID.iter().enumerate() {
+            match seen.compare_exchange(0, id, Relaxed, Relaxed) {
+                Ok(_) => return Some(i),
+                Err(other) if other == id => return Some(i),
+                Err(_) => {}
+            }
+        }
+        None
+    }
+
+    /// Bank the slice the outgoing thread just ran for.
+    fn close(now: u32) {
+        let cur = CUR_THREAD.swap(0, Relaxed);
+        if cur == 0 {
+            return;
+        }
+        let us = now.wrapping_sub(CUR_SINCE.load(Relaxed));
+        THREAD_US[cur as usize - 1].fetch_add(us, Relaxed);
+    }
+
+    pub(super) struct Trace;
+
+    impl rtos_trace::RtosTrace for Trace {
+        fn task_exec_begin(id: u32) {
+            if !ARMED.load(Relaxed) {
+                return;
+            }
+            let now = tick_us();
+            close(now);
+            if let Some(i) = slot(id) {
+                CUR_THREAD.store(i as u32 + 1, Relaxed);
+                CUR_SINCE.store(now, Relaxed);
+            }
+        }
+
+        fn task_exec_end() {
+            if ARMED.load(Relaxed) {
+                close(tick_us());
+            }
+        }
+
+        fn system_idle() {
+            if ARMED.load(Relaxed) {
+                close(tick_us());
+            }
+        }
+
+        fn start() {}
+        fn stop() {}
+        fn task_new(_id: u32) {}
+        fn task_send_info(_id: u32, _info: rtos_trace::TaskInfo) {}
+        fn task_new_stackless(_id: u32, _name: &'static str, _priority: u32) {}
+        fn task_terminate(_id: u32) {}
+        fn task_ready_begin(_id: u32) {}
+        fn task_ready_end(_id: u32) {}
+        fn isr_enter() {}
+        fn isr_exit() {}
+        fn isr_exit_to_scheduler() {}
+        fn marker(_id: u32) {}
+        fn marker_begin(_id: u32) {}
+        fn marker_end(_id: u32) {}
+        fn name_marker(_id: u32, _name: &'static str) {}
+    }
+
+    // Silence the unused-import warning when the array type is only named here.
+    const _: Option<AtomicU32> = None;
+}
+
+#[cfg(feature = "rtos-trace")]
+use thread_trace::Trace;
+
+#[cfg(feature = "rtos-trace")]
+rtos_trace::global_trace! { Trace }

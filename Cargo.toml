@@ -48,6 +48,11 @@ monitor = ["heap", "esp-alloc/internal-heap-stats"]
 # block only when one overlaps its deadline, and reports only the part after it.
 exec-trace = ["monitor", "embassy-executor/trace"]
 
+# Per-thread CPU accounting from esp-rtos's scheduler hooks. The executor hooks
+# see embassy tasks only, so a holder that is a THREAD reads as unattributed;
+# this is the half that names it.
+rtos-trace = ["monitor", "dep:rtos-trace", "esp-rtos/rtos-trace"]
+
 # The `esp-bootloader-esp-idf?/<chip>` arms only bite when the optional dep is
 # already on (via `heap`) — `init_heap`'s `#[ram(reclaimed)]` region needs the
 # esp-idf bootloader crate in the graph; a heap-free build never pulls it.
@@ -206,6 +211,7 @@ embedded-hal-async  = "1"
 embedded-io-async   = "0.7.0"
 
 # Embassy
+rtos-trace          = { version = "0.2.0", optional = true }
 embassy-executor    = { version = "0.10.0", features = ["nightly"] }
 embassy-futures     = "0.1"
 embassy-net         = { version = "0.9.1", optional = true, default-features = false, features = ["dhcpv4", "proto-ipv4", "medium-ethernet", "tcp", "udp", "dns"] }
