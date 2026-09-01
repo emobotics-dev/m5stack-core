@@ -46,18 +46,12 @@ pub const WARN_US: u32 = match option_env!("BSP_LATENCY_WARN_US") {
 /// path taxes exactly what it reports.
 const KEEP: usize = 4;
 
-/// One violation: how late, and who held us if anyone could say.
-///
-/// `holder == UNATTRIBUTED` is not a gap in the record, it is a finding: no
-/// task poll and no thread switch overran, so whatever held the CPU is outside
-/// what this can see -- an interrupt handler, a radio blob, a flash stall. That
-/// distinction is the difference between "our code blocked" and "something took
-/// the core from us", and only the instrument can draw it.
-pub const UNATTRIBUTED: u32 = 0;
-
 static WORST_US: [AtomicU32; KEEP] = [const { AtomicU32::new(0) }; KEEP];
 static WORST_WHO: [AtomicU32; KEEP] = [const { AtomicU32::new(0) }; KEEP];
-/// Violations past [`WARN_US`] that did not fit in [`WORST_US`].
+/// Over-long polls seen this window, whether or not one was kept.
+static BLOCKS: AtomicU32 = AtomicU32::new(0);
+
+/// Over-long polls that did not fit in [`WORST_US`].
 static SUPPRESSED: AtomicU32 = AtomicU32::new(0);
 
 /// Executors whose polls are timed; ids come from creation order.
@@ -79,11 +73,6 @@ static EXECUTORS_SEEN: [AtomicU32; EXECUTORS] = [const { AtomicU32::new(0) }; EX
 
 #[cfg(feature = "exec-trace")]
 static POLL_START_US: [AtomicU32; EXECUTORS] = [const { AtomicU32::new(0) }; EXECUTORS];
-
-/// Poll time already attributed to a task since the probe last woke, µs. The
-/// probe subtracts it, so a poll's own cost is not reported twice. An executor
-/// on another core would over-subtract; neither board runs one.
-static ATTRIBUTED_US: AtomicU32 = AtomicU32::new(0);
 
 /// A 32-bit µs tick. It wraps every ~71 min, and `wrapping_sub` still gives a
 /// correct elapsed for anything shorter -- which every poll is.
@@ -123,19 +112,19 @@ impl Latency {
         if us > 20_000 {
             self.over_20ms.fetch_add(1, Relaxed);
         }
-        let unexplained = us.saturating_sub(ATTRIBUTED_US.swap(0, Relaxed));
-        if unexplained > WARN_US {
-            record_violation(unexplained, UNATTRIBUTED);
+        if us > WARN_US {
+            self.over_warn.fetch_add(1, Relaxed);
         }
     }
 }
 
-/// Keep the worst few violations of this window, without formatting anything.
+/// Keep the worst few over-long polls of this window, formatting nothing.
 ///
 /// Evicts the smallest kept sample, not the first one smaller: taking the first
-/// would drop a kept violation while empty slots remained.
-fn record_violation(us: u32, who: u32) {
-    LATENCY.over_warn.fetch_add(1, Relaxed);
+/// would drop a kept sample while empty slots remained.
+#[cfg(feature = "exec-trace")]
+fn record_block(us: u32, who: u32) {
+    BLOCKS.fetch_add(1, Relaxed);
     let mut min = 0;
     for i in 1..KEEP {
         if WORST_US[i].load(Relaxed) < WORST_US[min].load(Relaxed) {
@@ -157,7 +146,7 @@ fn drain_violations() -> [(u32, u32); KEEP] {
     core::array::from_fn(|i| (WORST_US[i].swap(0, Relaxed), WORST_WHO[i].swap(0, Relaxed)))
 }
 
-/// One reading of the lateness counters. Every field is consumed: reading
+/// One reading of both counters. Every field is consumed: reading
 /// starts a new window, so two readers would each see part of it.
 #[derive(Debug, Clone, Copy)]
 pub struct LatencyReport {
@@ -168,10 +157,13 @@ pub struct LatencyReport {
     pub expected: u32,
     pub mean_us: u32,
     pub max_us: u32,
+    /// Wakeups later than [`WARN_US`]. Delay **suffered**: nothing of ours ran.
     pub over_warn: u32,
-    /// Of `over_warn`, how many did not fit in the kept set.
-    pub unlogged: u32,
     pub over_20ms: u32,
+    /// Polls longer than [`WARN_US`]. Delay **caused**: ours, and a defect.
+    pub blocks: u32,
+    /// Of `blocks`, how many did not fit in the kept set.
+    pub unlogged: u32,
 }
 
 /// Read and reset the lateness counters.
@@ -185,8 +177,9 @@ pub fn latency_report() -> LatencyReport {
         mean_us: sum.checked_div(count).unwrap_or(0),
         max_us: LATENCY.max_us.swap(0, Relaxed),
         over_warn: LATENCY.over_warn.swap(0, Relaxed),
-        unlogged: SUPPRESSED.swap(0, Relaxed),
         over_20ms: LATENCY.over_20ms.swap(0, Relaxed),
+        blocks: BLOCKS.swap(0, Relaxed),
+        unlogged: SUPPRESSED.swap(0, Relaxed),
     }
 }
 
@@ -245,18 +238,17 @@ pub trait SystemMonitor {
     fn report(&self) {
         let l = latency_report();
         let (woke, want, mean, max) = (l.wakeups, l.expected, l.mean_us, l.max_us);
-        let (over, hidden, big) = (l.over_warn, l.unlogged, l.over_20ms);
-        debug!("latency: {woke}/{want} wakeups, mean {mean}us, max {max}us");
-        debug!("latency: >{WARN_US}us {over} ({hidden} unrecorded), >20ms {big}");
-        // One line, however many violations: the worst of them, with holders.
+        let (late, big) = (l.over_warn, l.over_20ms);
+        debug!("late: {woke}/{want} wakeups, mean {mean}us, max {max}us");
+        debug!("late: >{WARN_US}us {late}, >20ms {big}");
         // Formatting lives here and not on the measured path, and the line
-        // count per second is bounded by construction rather than by a timer.
+        // count per second is bounded by KEEP rather than by a timer.
+        let (blocks, hidden) = (l.blocks, l.unlogged);
+        if blocks > 0 {
+            debug!("block: {blocks} polls >{WARN_US}us ({hidden} unrecorded)");
+        }
         for (us, who) in drain_violations().into_iter().filter(|(us, _)| *us > 0) {
-            if who == UNATTRIBUTED {
-                warn!("latency: {us}us late, holder unattributed (not a task or thread)");
-            } else {
-                warn!("latency: {us}us late, holder {who:#x}");
-            }
+            warn!("block: {us}us poll, task {who:#x}");
         }
         let heap = esp_alloc::HEAP.stats();
         debug!("heap: {heap}");
@@ -278,10 +270,7 @@ pub trait SystemMonitor {
 /// turns it back into a task name.
 #[cfg(feature = "exec-trace")]
 mod exec_trace {
-    use super::{
-        ARMED, ATTRIBUTED_US, EXECUTORS_SEEN, POLL_START_US, Relaxed, WARN_US, record_violation,
-        tick_us,
-    };
+    use super::{ARMED, EXECUTORS_SEEN, POLL_START_US, Relaxed, WARN_US, record_block, tick_us};
 
     /// Map an executor to a slot, claiming a free one the first time it polls.
     ///
@@ -313,9 +302,8 @@ mod exec_trace {
     extern "Rust" fn _embassy_trace_task_exec_end(executor_id: u32, task: u32) {
         let Some(i) = slot(executor_id) else { return };
         let us = tick_us().wrapping_sub(POLL_START_US[i].load(Relaxed));
-        ATTRIBUTED_US.fetch_add(us, Relaxed);
         if us > WARN_US {
-            record_violation(us, task);
+            record_block(us, task);
         }
     }
 
