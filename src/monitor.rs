@@ -60,6 +60,38 @@ static WORST_WHO: [AtomicU32; KEEP] = [const { AtomicU32::new(0) }; KEEP];
 /// Violations past [`WARN_US`] that did not fit in [`WORST_US`].
 static SUPPRESSED: AtomicU32 = AtomicU32::new(0);
 
+/// Executors whose polls are timed; ids come from creation order.
+#[cfg(feature = "exec-trace")]
+const EXECUTORS: usize = 4;
+
+/// When the poll now running on each executor began.
+#[cfg(feature = "exec-trace")]
+/// Set once [`latency_probe`] runs, gating the trace hooks.
+///
+/// They read the clock, and the executor polls before a board has necessarily
+/// started the time driver; arming them from the probe ties them to the point
+/// where their output first means anything.
+static ARMED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "exec-trace")]
+/// Executor trace ids seen so far, one per slot of [`POLL_START_US`].
+static EXECUTORS_SEEN: [AtomicU32; EXECUTORS] = [const { AtomicU32::new(0) }; EXECUTORS];
+
+#[cfg(feature = "exec-trace")]
+static POLL_START_US: [AtomicU32; EXECUTORS] = [const { AtomicU32::new(0) }; EXECUTORS];
+
+/// Poll time already attributed to a task since the probe last woke, µs. The
+/// probe subtracts it, so a poll's own cost is not reported twice. An executor
+/// on another core would over-subtract; neither board runs one.
+static ATTRIBUTED_US: AtomicU32 = AtomicU32::new(0);
+
+/// A 32-bit µs tick. It wraps every ~71 min, and `wrapping_sub` still gives a
+/// correct elapsed for anything shorter -- which every poll is.
+#[cfg(feature = "exec-trace")]
+fn tick_us() -> u32 {
+    u32::try_from(Instant::now().as_micros() % (1 << 32)).unwrap_or(0)
+}
+
 static LATENCY: Latency = Latency::new();
 
 /// Lateness accumulator. Plain relaxed atomics: the probe writes, the summary
@@ -91,45 +123,39 @@ impl Latency {
         if us > 20_000 {
             self.over_20ms.fetch_add(1, Relaxed);
         }
-        if us <= WARN_US {
-            return;
+        let unexplained = us.saturating_sub(ATTRIBUTED_US.swap(0, Relaxed));
+        if unexplained > WARN_US {
+            record_violation(unexplained, UNATTRIBUTED);
         }
-        self.over_warn.fetch_add(1, Relaxed);
-        record_violation(us, current_holder());
     }
 }
 
 /// Keep the worst few violations of this window, without formatting anything.
 ///
-/// Relaxed throughout: a race loses one sample from a set that already reports
-/// how many it dropped, which is cheaper than a lock on this path.
+/// Evicts the smallest kept sample, not the first one smaller: taking the first
+/// would drop a kept violation while empty slots remained.
 fn record_violation(us: u32, who: u32) {
-    for (slot, owner) in WORST_US.iter().zip(WORST_WHO.iter()) {
-        if slot.load(Relaxed) < us {
-            slot.store(us, Relaxed);
-            owner.store(who, Relaxed);
-            return;
+    LATENCY.over_warn.fetch_add(1, Relaxed);
+    let mut min = 0;
+    for i in 1..KEEP {
+        if WORST_US[i].load(Relaxed) < WORST_US[min].load(Relaxed) {
+            min = i;
         }
     }
-    SUPPRESSED.fetch_add(1, Relaxed);
+    if WORST_US[min].load(Relaxed) >= us {
+        SUPPRESSED.fetch_add(1, Relaxed);
+        return;
+    }
+    if WORST_US[min].swap(us, Relaxed) > 0 {
+        SUPPRESSED.fetch_add(1, Relaxed);
+    }
+    WORST_WHO[min].store(who, Relaxed);
 }
 
 /// Take the kept violations, worst first, clearing them for the next window.
 fn drain_violations() -> [(u32, u32); KEEP] {
     core::array::from_fn(|i| (WORST_US[i].swap(0, Relaxed), WORST_WHO[i].swap(0, Relaxed)))
 }
-
-/// Who is running right now, or [`UNATTRIBUTED`].
-///
-/// Zero until an executor or scheduler trace hook feeds it, which is the honest
-/// answer meanwhile: unattributed.
-fn current_holder() -> u32 {
-    HOLDER.load(Relaxed)
-}
-
-/// Set by the executor's or scheduler's trace hooks, when the application
-/// enables them. One relaxed store per poll or switch.
-pub static HOLDER: AtomicU32 = AtomicU32::new(UNATTRIBUTED);
 
 /// One reading of the lateness counters. Every field is consumed: reading
 /// starts a new window, so two readers would each see part of it.
@@ -176,6 +202,8 @@ pub fn latency_report() -> LatencyReport {
 /// on every consumer.
 pub async fn latency_probe() -> ! {
     let period = Duration::from_millis(PROBE_MS);
+    #[cfg(feature = "exec-trace")]
+    ARMED.store(true, Relaxed);
     let mut next = Instant::now() + period;
     loop {
         Timer::at(next).await;
@@ -240,4 +268,69 @@ pub trait SystemMonitor {
             debug!("stack: main {margin} B margin");
         }
     }
+}
+
+/// embassy-executor trace hooks: exact per-poll timing, attributed by task.
+/// The probe only samples, so it sees a block only when one overlaps its
+/// deadline; these bracket every poll, which a sub-millisecond bar needs.
+///
+/// The reported holder is the task's `TaskStorage` address, so `nm` on the ELF
+/// turns it back into a task name.
+#[cfg(feature = "exec-trace")]
+mod exec_trace {
+    use super::{
+        ARMED, ATTRIBUTED_US, EXECUTORS_SEEN, POLL_START_US, Relaxed, WARN_US, record_violation,
+        tick_us,
+    };
+
+    /// Map an executor to a slot, claiming a free one the first time it polls.
+    ///
+    /// The trace ids are *pointers* -- embassy passes `&SyncExecutor as u32` --
+    /// so they cannot index anything; a board with more executors than slots
+    /// leaves the extra ones untimed rather than aliasing onto another's.
+    fn slot(executor_id: u32) -> Option<usize> {
+        if !ARMED.load(Relaxed) {
+            return None;
+        }
+        for (i, seen) in EXECUTORS_SEEN.iter().enumerate() {
+            match seen.compare_exchange(0, executor_id, Relaxed, Relaxed) {
+                Ok(_) => return Some(i),
+                Err(other) if other == executor_id => return Some(i),
+                Err(_) => {}
+            }
+        }
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    extern "Rust" fn _embassy_trace_task_exec_begin(executor_id: u32, _task: u32) {
+        if let Some(i) = slot(executor_id) {
+            POLL_START_US[i].store(tick_us(), Relaxed);
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    extern "Rust" fn _embassy_trace_task_exec_end(executor_id: u32, task: u32) {
+        let Some(i) = slot(executor_id) else { return };
+        let us = tick_us().wrapping_sub(POLL_START_US[i].load(Relaxed));
+        ATTRIBUTED_US.fetch_add(us, Relaxed);
+        if us > WARN_US {
+            record_violation(us, task);
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    extern "Rust" fn _embassy_trace_poll_start(_executor_id: u32) {}
+
+    #[unsafe(no_mangle)]
+    extern "Rust" fn _embassy_trace_task_new(_executor_id: u32, _task: u32) {}
+
+    #[unsafe(no_mangle)]
+    extern "Rust" fn _embassy_trace_task_end(_executor_id: u32, _task: u32) {}
+
+    #[unsafe(no_mangle)]
+    extern "Rust" fn _embassy_trace_task_ready_begin(_executor_id: u32, _task: u32) {}
+
+    #[unsafe(no_mangle)]
+    extern "Rust" fn _embassy_trace_executor_idle(_executor_id: u32) {}
 }

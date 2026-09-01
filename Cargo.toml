@@ -43,6 +43,10 @@ bench = false
 # per-thread stack high-water. Identical module to `korvo1-bsp`'s, so the two
 # collapse when the BSPs re-unite.
 monitor = ["heap", "esp-alloc/internal-heap-stats"]
+# Time every executor poll exactly and name the task, via embassy-executor's
+# trace hooks. The sampling probe cannot carry a sub-millisecond bar: it sees a
+# block only when one overlaps its deadline, and reports only the part after it.
+exec-trace = ["monitor", "embassy-executor/trace"]
 
 # The `esp-bootloader-esp-idf?/<chip>` arms only bite when the optional dep is
 # already on (via `heap`) — `init_heap`'s `#[ram(reclaimed)]` region needs the
