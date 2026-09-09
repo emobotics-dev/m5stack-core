@@ -212,6 +212,18 @@ render loop on the APP core; Fire27 runs render and flush on PRO. Useful for
 sizing a UI against something real. (`ui-app-core` wedged on Fire27 until #65
 was fixed; these numbers predate the fix and were not re-measured with it.)
 
+**Every figure here was taken on a single heap layout, and that is a term
+nobody controls for.** A consumer moved one allocation by **16 bytes** and
+cores3's page-flip latency shifted 1.0 ms — outside the spread of three runs
+either side, which were each tight to ±0.2 ms. So a small difference between
+two of these rows, or between a row and your own board, may be layout and not
+work. Large differences survive; treat anything of a few percent as unresolved
+until it is measured across layouts rather than repeated on one.
+
+The same applies to comparison builds: LVGL's C sources embed `__FILE__`, so
+two checkouts whose paths differ in length are not the same binary. A
+six-character path difference has been measured moving `.rodata` by ~6.8 kB.
+
 **CoreS3 (ESP32-S3)**
 
 | profile | fps | PRO | APP | draw | wait | px/s | tasks/s |
