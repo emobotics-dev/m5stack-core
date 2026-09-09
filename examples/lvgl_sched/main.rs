@@ -65,15 +65,6 @@ use static_cell::make_static;
 
 m5stack_core::app_desc!();
 
-// Reproducible hang on ESP32: the render loop makes exactly one
-// `lv_timer_handler` call and then blocks in `wait_cb` (#65). Undiagnosed; a
-// build error beats a silent freeze.
-#[cfg(all(feature = "ex-ui-app-core", feature = "fire27"))]
-compile_error!(
-    "ui-app-core hangs on fire27: render on APP + flush on PRO never completes a \
-     flush. Use ui-flush-thread on ESP32."
-);
-
 #[cfg(all(feature = "ex-ui-flush-thread", not(feature = "ex-ui-thread")))]
 compile_error!(
     "ui-flush-thread requires ui-thread: a flush thread above a render loop that \
@@ -165,21 +156,24 @@ async fn stats_task() -> ! {
         let wait = metrics::WAIT_US.swap(0, Relaxed);
         let calls = metrics::HANDLER_CALLS.swap(0, Relaxed).max(1);
         let px = (d_bytes / 2).max(1);
-        let cycles_px = (handler - wait) as u64 * 240 / px as u64;
+        // A stalled flush accumulates `wait` without `handler`, so the
+        // difference underflows exactly when the stall it reports happens.
+        let draw = handler.saturating_sub(wait);
+        let cycles_px = draw as u64 * 240 / px as u64;
         log::info!(
             "[{}/{}] fps={} {} pro={}% app={} draw={}% wait={}% {}px/s {}cyc/px calls={} us/call={} flush={}ops {}kB/s | probe n={} mean={}us max={}us >5ms={} >20ms={}",
             MODE,
             Load::ALL[PROFILE.load(Relaxed)].name(),
             frames,
-            metrics::regime((handler - wait) / 10_000, wait / 10_000),
+            metrics::regime(draw / 10_000, wait / 10_000),
             busy,
             app_col,
-            (handler - wait) / 10_000,
+            draw / 10_000,
             wait / 10_000,
             px,
             cycles_px,
             calls,
-            (handler - wait) / calls,
+            draw / calls,
             d_ops,
             d_bytes / 1024,
             l.count,
