@@ -225,9 +225,12 @@ impl Ring {
     }
 
     /// Append `bytes`; on full, the **oldest** bytes are overwritten. Always
-    /// succeeds — no return value, no error path, no waiting. Called inside
-    /// the mutex by both the log macros and `send_line`. Each overwritten byte
-    /// bumps `dropped` so the drain can flag the loss.
+    /// succeeds — no return value, no error path, no waiting. Each overwritten
+    /// byte bumps `dropped` so the drain can flag the loss.
+    ///
+    /// Overwriting cuts whichever line the tail is in half, so this is reserved
+    /// for the panic path, where getting the message out outranks whatever was
+    /// queued. Ordinary logging goes through [`Ring::write_line`].
     fn write(&mut self, bytes: &[u8]) {
         for &b in bytes {
             self.buf[self.head] = b;
@@ -241,6 +244,27 @@ impl Ring {
                 self.full = true;
             }
         }
+    }
+
+    /// Append `bytes` only if the whole slice fits; otherwise drop it and count
+    /// the loss. Never blocks, so the hot log path keeps its guarantee to
+    /// time-critical producers, and never overwrites — which is what makes
+    /// `send_line`'s reservation hold: bytes already queued cannot be cut in
+    /// half by a later log line. Dropping the incoming line rather than the
+    /// oldest also keeps the ring whole-lines-only, so a reader never sees a
+    /// truncated record.
+    ///
+    /// Note what this inverts: under sustained overflow the surviving lines are
+    /// the OLD end, not the recent one, so "read the last lines before it died"
+    /// gets the opposite of what it expects. `[CONSOLE-DROP …]` is what says the
+    /// tail is missing; a panic is unaffected, since it overwrites.
+    fn write_line(&mut self, bytes: &[u8]) -> bool {
+        if self.free() < bytes.len() {
+            self.dropped = self.dropped.saturating_add(bytes.len() as u32);
+            return false;
+        }
+        self.write(bytes);
+        true
     }
 
     /// Read + reset the overwritten-byte counter (drain-side).
@@ -338,7 +362,7 @@ fn format_line(level: &str, args: core::fmt::Arguments<'_>) -> String<LINE_CAP> 
 /// on full the oldest bytes are overwritten (protects time-critical producers).
 fn push_line(level: &str, args: core::fmt::Arguments<'_>) {
     let line = format_line(level, args);
-    RING.lock(|r| r.borrow_mut().write(line.as_bytes()));
+    RING.lock(|r| r.borrow_mut().write_line(line.as_bytes()));
     DRAIN_SIGNAL.signal(());
 }
 
@@ -599,14 +623,19 @@ pub fn enable_async() {}
 /// here (the trait stays consumer-side, so neither BSP nor control crate depends
 /// on the other). This is also the bulk-dump path for the HIL `:cat` CSV.
 ///
-/// Bulk-dump emit (HIL `:cat` CSV read-back) — **back-pressuring** (lossless).
-/// Unlike the hot log path ([`push_line`], which overwrites-oldest and never
-/// blocks to protect time-critical producers like RWBLE), this AWAITS until the
-/// ring has room for the whole line before writing, then signals the drain. So a
-/// fast `:cat` dump self-paces to the TX drain rate instead of overflowing the
-/// ~4 KB ring and dropping lines (which made `log_interval`'s read-back show
-/// false gaps). Safe because the dump runs on a non-time-critical task and can
-/// tolerate await latency; the `log!()` path does NOT use this.
+/// Bulk-dump emit (HIL `:cat` CSV read-back) — **back-pressuring**. AWAITS
+/// until the ring has room for the whole line before writing, then signals the
+/// drain, so a fast `:cat` dump self-paces to the TX drain rate instead of
+/// overflowing the ~4 KB ring. Safe because the dump runs on a non-time-critical
+/// task and can tolerate await latency; the `log!()` path does NOT use this.
+///
+/// Lossless against concurrent logging, but only because [`Ring::write_line`]
+/// drops a line that does not fit rather than overwriting the oldest. Reserving
+/// space is not on its own enough: the reservation covers the moment of writing,
+/// and these bytes are then the *oldest* in the ring, so an overwriting producer
+/// destroys them first. That cut `:cat` lines in half on fire27, where 1 Mbaud
+/// UART0 drains slower than the hot path fills. A panic still overwrites, by
+/// design.
 pub async fn send_line(args: core::fmt::Arguments<'_>) {
     let line = format_line("INFO ", args);
     loop {
