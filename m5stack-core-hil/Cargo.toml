@@ -4,8 +4,8 @@ name = "m5stack-core-hil"
 version = "0.1.0"
 edition = "2024"
 # Let-chains (`if let Some(x) = o && x > n`) are used below and stabilised in
-# 1.88 — which is also what the esp-hal 1.1.1 family requires, so the whole
-# repo states one number.
+# 1.88. Deliberately lower than the library's 1.96: this is a host crate and
+# shares none of its dependencies.
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 description = "Hardware-in-the-loop harness for M5Stack boards: drive a run, preserve its evidence, judge it"
