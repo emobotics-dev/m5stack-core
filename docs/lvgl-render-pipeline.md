@@ -146,7 +146,8 @@ unchanged; this is a blocking problem, not a throughput one.
   if the application can spare it — PRO 42 % → 12 % for ~20 µs of extra
   cross-core latency. LVGL stays single-threaded; only which core that one
   thread runs on changes.
-- **Fire27 runs both threads on PRO** — `ui-app-core` hangs there (#65).
+- **Fire27 can also pin render to APP** — `ui-app-core` wedged there until
+  #65 was fixed in esp-hal; it needs the fork's `local-1.2` or newer.
 
 ## The previous arrangement
 
