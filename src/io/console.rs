@@ -206,6 +206,11 @@ struct Ring {
     head: usize, // write position (next byte to be written)
     tail: usize, // read position (next byte to be read)
     full: bool,  // disambiguates empty vs full when head == tail
+    /// Bytes of whole log lines refused since the last drain read, because they
+    /// did not fit. Distinct from `dropped`: nothing queued was harmed, the
+    /// console simply shed load. Kept separate so the two cannot be confused by
+    /// a gate — after the split, `dropped` outside a panic means a real overrun.
+    shed: u32,
     /// Bytes silently overwritten (oldest discarded) since the last drain read.
     /// The drain turns this into a VISIBLE `[CONSOLE-DROP …]` marker so a
     /// ring overrun never looks like a clean gap (which previously made
@@ -220,14 +225,18 @@ impl Ring {
             head: 0,
             tail: 0,
             full: false,
+            shed: 0,
             dropped: 0,
         }
     }
 
     /// Append `bytes`; on full, the **oldest** bytes are overwritten. Always
-    /// succeeds — no return value, no error path, no waiting. Called inside
-    /// the mutex by both the log macros and `send_line`. Each overwritten byte
-    /// bumps `dropped` so the drain can flag the loss.
+    /// succeeds — no return value, no error path, no waiting. Each overwritten
+    /// byte bumps `dropped` so the drain can flag the loss.
+    ///
+    /// Overwriting cuts whichever line the tail is in half, so this is reserved
+    /// for the panic path, where getting the message out outranks whatever was
+    /// queued. Ordinary logging goes through [`Ring::write_line`].
     fn write(&mut self, bytes: &[u8]) {
         for &b in bytes {
             self.buf[self.head] = b;
@@ -243,10 +252,37 @@ impl Ring {
         }
     }
 
+    /// Append `bytes` only if the whole slice fits; otherwise drop it and count
+    /// the loss. Never blocks, so the hot log path keeps its guarantee to
+    /// time-critical producers, and never overwrites — which is what makes
+    /// `send_line`'s reservation hold: bytes already queued cannot be cut in
+    /// half by a later log line. Dropping the incoming line rather than the
+    /// oldest also keeps the ring whole-lines-only, so a reader never sees a
+    /// truncated record.
+    ///
+    /// Note what this inverts: under sustained overflow the surviving lines are
+    /// the OLD end, not the recent one, so "read the last lines before it died"
+    /// gets the opposite of what it expects. `[CONSOLE-SHED …]` is what says the
+    /// tail is missing; a panic is unaffected, since it overwrites.
+    fn write_line(&mut self, bytes: &[u8]) -> bool {
+        if self.free() < bytes.len() {
+            self.shed = self.shed.saturating_add(bytes.len() as u32);
+            return false;
+        }
+        self.write(bytes);
+        true
+    }
+
     /// Read + reset the overwritten-byte counter (drain-side).
     #[cfg(feature = "console-serial")]
     fn take_dropped(&mut self) -> u32 {
         core::mem::take(&mut self.dropped)
+    }
+
+    /// Read + reset the shed-line counter (drain-side).
+    #[cfg(feature = "console-serial")]
+    fn take_shed(&mut self) -> u32 {
+        core::mem::take(&mut self.shed)
     }
 
     #[cfg(feature = "console-serial")]
@@ -338,7 +374,7 @@ fn format_line(level: &str, args: core::fmt::Arguments<'_>) -> String<LINE_CAP> 
 /// on full the oldest bytes are overwritten (protects time-critical producers).
 fn push_line(level: &str, args: core::fmt::Arguments<'_>) {
     let line = format_line(level, args);
-    RING.lock(|r| r.borrow_mut().write(line.as_bytes()));
+    RING.lock(|r| r.borrow_mut().write_line(line.as_bytes()));
     DRAIN_SIGNAL.signal(());
 }
 
@@ -518,6 +554,18 @@ pub mod markers {
     pub const DBG_SELFTEST: &str = "[dbg-selftest]";
     /// Prefix of the drain's ring-overrun marker (` <n>B]` follows).
     pub const CONSOLE_DROP: &str = "[CONSOLE-DROP";
+    /// Prefix of the drain's shed-line marker (` <n>B]` follows). Distinct from
+    /// [`CONSOLE_DROP`] on purpose: a shed line is bounded, intended loss, while
+    /// an overwrite means a queued record was cut. A gate should treat them
+    /// differently, and one literal for both makes that impossible.
+    ///
+    /// The split exists because the alternative was tried: the counter was kept
+    /// shared so downstream greps would not break, and that stability is exactly
+    /// what moved the meaning of `[CONSOLE-DROP` underneath a consumer's gate
+    /// without changing a byte of the string it matched. Stability of a name is
+    /// not stability of a contract — when what a marker asserts changes, the
+    /// marker has to change with it.
+    pub const CONSOLE_SHED: &str = "[CONSOLE-SHED";
     /// Logged once at boot when a previous-run panic breadcrumb is read back.
     pub const PREV_PANIC: &str = "[bc] previous panic";
     /// Logged once at boot by [`super::install`] (the `app-desc` feature) —
@@ -599,14 +647,19 @@ pub fn enable_async() {}
 /// here (the trait stays consumer-side, so neither BSP nor control crate depends
 /// on the other). This is also the bulk-dump path for the HIL `:cat` CSV.
 ///
-/// Bulk-dump emit (HIL `:cat` CSV read-back) — **back-pressuring** (lossless).
-/// Unlike the hot log path ([`push_line`], which overwrites-oldest and never
-/// blocks to protect time-critical producers like RWBLE), this AWAITS until the
-/// ring has room for the whole line before writing, then signals the drain. So a
-/// fast `:cat` dump self-paces to the TX drain rate instead of overflowing the
-/// ~4 KB ring and dropping lines (which made `log_interval`'s read-back show
-/// false gaps). Safe because the dump runs on a non-time-critical task and can
-/// tolerate await latency; the `log!()` path does NOT use this.
+/// Bulk-dump emit (HIL `:cat` CSV read-back) — **back-pressuring**. AWAITS
+/// until the ring has room for the whole line before writing, then signals the
+/// drain, so a fast `:cat` dump self-paces to the TX drain rate instead of
+/// overflowing the ~4 KB ring. Safe because the dump runs on a non-time-critical
+/// task and can tolerate await latency; the `log!()` path does NOT use this.
+///
+/// Lossless against concurrent logging, but only because [`Ring::write_line`]
+/// sheds a line that does not fit rather than overwriting the oldest. Reserving
+/// space is not on its own enough: the reservation covers the moment of writing,
+/// and these bytes are then the *oldest* in the ring, so an overwriting producer
+/// destroys them first. That cut `:cat` lines in half on fire27, where 1 Mbaud
+/// UART0 drains slower than the hot path fills. A panic still overwrites, by
+/// design.
 pub async fn send_line(args: core::fmt::Arguments<'_>) {
     let line = format_line("INFO ", args);
     loop {
@@ -647,15 +700,23 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
     let mut scratch = [0u8; 256];
     // Overflow-marker rate-limit state (see below).
     let mut drop_accum: u32 = 0;
+    let mut shed_accum: u32 = 0;
+    // Markers bypass the ring so they cannot themselves be overwritten, but that
+    // put them at an arbitrary CHUNK boundary — which splices them through a
+    // record that spans two chunks. Every byte survives, yet a reader sees a
+    // truncated line and an orphan tail. Emit only when TX is at a line start.
+    let mut at_line_start = true;
     let mut last_drop_report = embassy_time::Instant::now();
+    let mut last_shed_report = embassy_time::Instant::now();
     loop {
         // Read the next slice AND any overwrite count in one lock.
-        let (n, dropped) = RING.lock(|r| {
+        let (n, dropped, shed) = RING.lock(|r| {
             let mut r = r.borrow_mut();
             let n = r.read_and_consume(&mut scratch);
-            (n, r.take_dropped())
+            (n, r.take_dropped(), r.take_shed())
         });
         drop_accum = drop_accum.saturating_add(dropped);
+        shed_accum = shed_accum.saturating_add(shed);
         // Surface a ring overrun as a LOUD, greppable marker so dropped bytes
         // never masquerade as a clean gap (the silent loss that made
         // `log_interval`'s read-back fail; host can grep `[CONSOLE-DROP`).
@@ -669,7 +730,7 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
         // ~4×/s with the accumulated byte count, plus an immediate flush the
         // moment the ring drains (episode end). Never blocks/back-pressures
         // producers — it only delays the drain slightly, now bounded.
-        if drop_accum > 0 {
+        if drop_accum > 0 && at_line_start {
             let now = embassy_time::Instant::now();
             if n == 0 || (now - last_drop_report).as_millis() >= 250 {
                 let mut mark: String<48> = String::new();
@@ -679,6 +740,18 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
                 last_drop_report = now;
             }
         }
+        // Shed lines get their OWN literal, rate-limited the same way. Bounded,
+        // intended loss — worth recording, not the same event as an overwrite.
+        if shed_accum > 0 && at_line_start {
+            let now = embassy_time::Instant::now();
+            if n == 0 || (now - last_shed_report).as_millis() >= 250 {
+                let mut mark: String<48> = String::new();
+                let _ = write!(mark, "\r\n[CONSOLE-SHED {}B]\r\n", shed_accum);
+                let _ = tx.write_all(mark.as_bytes()).await;
+                shed_accum = 0;
+                last_shed_report = now;
+            }
+        }
         if n == 0 {
             DRAIN_SIGNAL.wait().await;
             continue;
@@ -686,6 +759,7 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
         // Freed `n` bytes — wake any back-pressuring producer (the :cat dump).
         SPACE_SIGNAL.signal(());
         // Write outside the lock — `.await` is NEVER inside the ring CS.
+        at_line_start = scratch[n - 1] == b'\n';
         let _ = tx.write_all(&scratch[..n]).await;
     }
 }
