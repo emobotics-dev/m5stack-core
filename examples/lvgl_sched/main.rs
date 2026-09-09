@@ -18,7 +18,7 @@
 //!
 //! Findings and the resulting design rules: `docs/lvgl-ui-performance.md`.
 //!
-//! Three modes, selected by feature so the build fingerprint changes and a stale
+//! Four modes, selected by feature so the build fingerprint changes and a stale
 //! binary cannot be measured by mistake:
 //!
 //! | features | render | flush |
@@ -26,6 +26,7 @@
 //! | *(none)* | shared app executor | interrupt executor |
 //! | `ui-thread` | own thread, prio 1 | interrupt executor |
 //! | `ui-thread,ui-flush-thread` | own thread, prio 1 | own thread, prio 2 |
+//! | `…,ui-app-core` | own thread on APP, prio 1 | own thread on PRO, prio 2 |
 //!
 //! The first is the shared-executor pattern `examples/lvgl/` still uses; the
 //! last is the one to adopt (`docs/lvgl-render-pipeline.md`). The other two also raise the app
@@ -65,13 +66,12 @@ use static_cell::make_static;
 m5stack_core::app_desc!();
 
 // Reproducible hang on ESP32: the render loop makes exactly one
-// `lv_timer_handler` call and then blocks in `wait_cb` — the flush never
-// completes with render on APP and flush on PRO. Works on ESP32-S3. Not
-// diagnosed; a build error beats a silent freeze.
+// `lv_timer_handler` call and then blocks in `wait_cb` (#65). Undiagnosed; a
+// build error beats a silent freeze.
 #[cfg(all(feature = "ex-ui-app-core", feature = "fire27"))]
 compile_error!(
     "ui-app-core hangs on fire27: render on APP + flush on PRO never completes a \
-     flush (confirmed twice on hardware). Use ui-flush-thread on ESP32."
+     flush. Use ui-flush-thread on ESP32."
 );
 
 #[cfg(all(feature = "ex-ui-flush-thread", not(feature = "ex-ui-thread")))]
