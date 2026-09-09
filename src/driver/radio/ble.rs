@@ -44,15 +44,19 @@ impl BleRadio {
         // is 4096 B). The HIL hit a stack-guard watchpoint in
         // `ld_sscan_frm_cbk` (controller's scan-frame callback): SP within
         // 32 B of the per-task guard while a `r_rwbtdm_isr_wrapper` was
-        // nesting on top. Bumping to 8 KB gives the controller's deepest
-        // ISR-nested path room without resizing the main task stack region
-        // (which is pinned at [28, 80] KB by ESP_HAL_CONFIG_MAIN_STACK_*).
-        // Costs 4 KB of heap — well within budget on both targets.
+        // nesting on top. Sized so the controller's deepest ISR-nested path
+        // has room without resizing the main task stack region (pinned at
+        // [28, 80] KB by ESP_HAL_CONFIG_MAIN_STACK_*).
+        //
+        // 10 KB, not 8: a consumer measured 7120 B of 8272 on fire27, leaving
+        // 1152 B before that guard. 10 KB restores the ~69% the 8 KB choice
+        // had when it was made. Not more, because it costs heap, and fire27
+        // already fails LVGL pool allocations on contiguity, not capacity.
         let cfg = Config::default()
             .with_task_priority(10)
             .with_max_connections(1)
             .with_scan_duplicate_list_count(10)
-            .with_task_stack_size(8192);
+            .with_task_stack_size(10240);
         let ble_connector = BleConnector::new(bt, cfg)?;
 
         Ok(Self { ble_connector })
