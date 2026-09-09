@@ -6,7 +6,68 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-09-09
+
+Breaking: the esp-hal 1.2 port changes four public surfaces (see *Changed*).
+Pre-1.0 semver as cargo reads it, so breaking bumps the minor.
+
+**#65 is fixed, in esp-hal rather than here.** On ESP32/ESP32-S2 the SPI
+completion flag `trans_done` and its interrupt enable share `SPI_SLAVE_REG`, so
+the read-modify-write that arms the interrupt could write a stale zero over a
+completion landing inside it. No interrupt followed and the transfer's waiter
+never woke. Only a transfer short enough to finish inside that window can lose
+the flag, which is why a display flush wedged on 1-byte commands while bulk
+pixel writes never did. The non-DMA `SpiFuture` already re-checked for exactly
+this; the DMA future did not. Fixed on the fork's `local-1.2`, which this
+release pins.
+
+An earlier attempt — a 32-byte DMA threshold on `display_config()` — was
+withdrawn: it is peripheral state rather than per-device, and on ESP32 with a
+card on the shared bus it broke SD init outright (`timeouts=5, never ready`
+against `timeouts=0, ready on attempt 0`). It masked the defect instead of
+fixing it.
+
+`ex-ui-app-core` is no longer a `compile_error!` on ESP32: render-on-APP now
+holds 31 fps for 180 s across every load profile, where it previously wedged
+after 7.4 s.
+
+**If you `[patch]` this crate, move your version requirement to `0.7` in the
+same commit.** A patch entry whose version fails the requirement is dropped
+*silently*: cargo then resolves the published crate from crates.io instead, and
+you get a stale copy with none of your pin in it. A consumer requiring `0.6`
+while patching 0.7.0 sees errors naming `m5stack-core v0.6.0` and its
+`esp-rom-sys =0.1.4`, which look like a regression here and are not. Measured on
+a consumer during this release, not theorised.
+
+**0.7.0 ships from git, not crates.io.** Take it with a `git` dependency and
+this tag:
+
+```toml
+m5stack-core = { git = "https://github.com/emobotics-dev/m5stack-core.git", tag = "v0.7.0", features = ["fire27"] }
+```
+
+Why: `cargo publish` cannot resolve, and waiting on the fix is out of our hands.
+The crates.io artifact for `esp-radio 1.0.0-beta.0` requires `esp-hal ~1.1.0`,
+while *the same version number* in esp-hal's own tree requires `~1.2.0` —
+upstream bumped it and never re-published. crates.io forbids `git` dependencies,
+so a published crate must name that stale artifact, and cargo obeys the artifact
+rather than our `[patch]`. Making esp-radio `optional` does not help either;
+cargo resolves optional dependencies into the lockfile regardless (measured
+again on this stack, not assumed).
+
+Nothing is degraded by this. `[patch.crates-io]` already supplies esp-hal,
+esp-radio and the rest from one fork commit, which is what every local, CI and
+HIL build has used throughout. A git consumer gets exactly what was tested here;
+a crates.io consumer would have got a graph nobody can resolve. If esp-radio is
+ever published from a 1.2-era tree, `cargo package` starts working with no
+change on our side.
+
 ### Fixed
+
+- **The SD power-up idle is word-aligned.** 10 bytes is not a multiple of 4, so
+  `finish_sd`'s >=74-clock idle took the DMA copy path — the one that can stop
+  raising `TransferDone` and park the driver holding the bus guard. Now 12 bytes
+  / 96 clocks.
 
 - **CoreS3: the panel stayed black for every LVGL/display-only build.**
   `board::spi2`'s display-only bring-up drives DC as a real `Output` on GPIO35,
@@ -45,6 +106,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   updated.
 
 ### Added
+
+- **`examples/sd.rs` now interleaves card reads with panel draws** before it
+  mounts, instead of running all SD I/O and then all drawing. Two devices that
+  never alternate cannot expose anything that leaks between them, and
+  `min_async_transfer_size` leaks: it is peripheral state, kept off the card
+  only by `SpiDeviceWithConfig` re-applying per transaction — as the 40 MHz
+  clock already is. Measured 40/40 on CoreS3, where each swap also re-muxes
+  GPIO35 between MISO and DC. Not measured on Fire27: no card in that slot, so
+  `init()` fails and the phase is skipped.
 
 - **Soft-AP support: `wifi::Wifi::into_ap`** behind the `wifi-ap` feature, which
   was previously reserved and unimplemented. Returns an `ApRadio` that reports
