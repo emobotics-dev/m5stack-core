@@ -43,6 +43,13 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # the panel never left reset. Nothing on the wire could have caught it. So for
 # `ui`, treat a PASS as "it did not hang" and **look at
 # `work/hil/<board>-<example>-panel.mp4`** before believing the UI renders.
+# `sd` asserts `[sd] mounted`, which no dead board can print: it requires card
+# init, an MBR read and a FAT mount, all over SPI2 with the display sharing the
+# bus — and the example interleaves 40 draw/read rounds BEFORE the mount, so
+# reaching it proves the alternation worked. This is the one configuration a
+# display-only or card-only test cannot reach, and its absence is what let a
+# `min_async_transfer_size` change through 12/12 green while it broke SD init
+# outright.
 CASES="
 core|both|display|20||input caps:
 core|both|greyscale|20||greyscale: 32 neutral steps drawn
@@ -50,6 +57,7 @@ core|both|i2c_scan|25||I2C scan 0x08..0x77:
 core|both|psram_split|25||[psram] PASS (idle)
 core|both|multicore|25|ex-multicore|[APP core] tick
 core|both|lvgl_threads|45|ex-lvgl|app task alive:
+core|both|sd|45|ex-sd|[sd] mounted
 ui|both|lvgl|45|ex-lvgl|Display initialized
 wifi|both|wifi_sta|45||WiFi: got IP
 "
