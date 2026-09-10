@@ -376,8 +376,15 @@ pub fn psram_vec<T: PsramSafe>(capacity: usize) -> Vec<T, ExternalMemory> {
 }
 
 /// Free bytes in the global heap's **internal** DRAM regions (reclaimed-ROM +
-/// plain-DRAM), right now. The tight resource on both boards; use it to measure
-/// headroom (e.g. before/after moving a subsystem's heap to PSRAM).
+/// plain-DRAM), right now. The tight resource on both boards; use it to compare
+/// totals (e.g. before/after moving a subsystem's heap to PSRAM).
+///
+/// **A sum, not headroom.** It cannot answer "will a block of N bytes
+/// allocate": the regions are separate and each fragments independently, so a
+/// large total can hold no large block. Measured on fire27 — 39,172 B free and
+/// a 23,760 B request refused, with the caller retrying 73,679 times. A gate
+/// built on this number passes exactly the case that fails. To know whether an
+/// allocation will succeed, attempt it and free it.
 pub fn internal_free() -> usize {
     esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::Internal.into())
 }
@@ -385,6 +392,8 @@ pub fn internal_free() -> usize {
 /// Free bytes in the global heap's **external** (PSRAM) region, right now — `0`
 /// unless [`psram_split`] registered a non-empty remainder globally (a private
 /// [`psram_map`] / [`psram_split`] region is *not* counted here).
+///
+/// A sum, with the same caveat as [`internal_free`].
 pub fn external_free() -> usize {
     esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::External.into())
 }
