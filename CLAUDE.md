@@ -8,7 +8,7 @@ This file captures the non-obvious constraints; see `README.md` for the API tour
 > **Publishing is BLOCKED on the esp-hal 1.2 stack, upstream, and no change
 > here can unblock it.** `esp-radio` is a non-optional dependency, and **no
 > published esp-radio accepts esp-hal 1.2**: the newest, `1.0.0-beta.0`,
-> requires `esp-hal ~1.1.0`. So `cargo package` cannot resolve the stock graph,
+> still names the 1.1 series. So `cargo package` cannot resolve the stock graph,
 > and part 1 of the gate fails by construction.
 >
 > This is not a defect in this crate and there is no workaround: making
@@ -19,8 +19,11 @@ This file captures the non-obvious constraints; see `README.md` for the API tour
 >
 > A release therefore waits for an esp-radio that names esp-hal 1.2. Re-check
 > **esp-radio**, not esp-hal — the same crate that gated `trouble-host` before
-> it. Depending on a `-rc` pre-release is its own reason to wait for stable
-> 1.2.0 regardless.
+> it. esp-hal itself is no longer a reason to wait: 1.2 is published stable and
+> this crate requires it as `1.2`, so there is no pre-release opt-in left. Do
+> not exact-pin it — an exact pin cannot accept a patch release, and the
+> resulting duplicate surfaces as an `esp-riscv-rt` links collision that names
+> nothing useful.
 
 
 `m5stack-core` publishes to crates.io. The **library** (`src/`, `[dependencies]`)
@@ -82,7 +85,7 @@ dep that is itself already at its latest).
 
 A hold must say *why*, inline, and the reason must be **verified rather than
 assumed** — attempt the bump and record what actually breaks. Re-verified
-2026-08-29 against the esp-hal **1.2.0-rc.0** stack by doing exactly that; both
+2026-08-29 against the esp-hal **1.2** stack by doing exactly that; both
 still hold, and the third (`trouble-host`) was released by that bump and is gone
 from the table. Note the trap those passes exposed: `heap` is what gates
 `dep:allocator-api2`, so a `--features fire27` build never compiles it and

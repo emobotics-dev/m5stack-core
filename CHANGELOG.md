@@ -109,17 +109,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Releasing is blocked upstream while this stack is in use.** `esp-radio` is
   non-optional and **no published esp-radio accepts esp-hal 1.2** — the newest,
-  `1.0.0-beta.0`, requires `esp-hal ~1.1.0` — so `cargo package` cannot resolve
+  `1.0.0-beta.0`, still names the 1.1 series — so `cargo package` cannot resolve
   the stock graph. Local and example builds are unaffected (`[patch]` supplies
   the fork). Making esp-radio optional does not help: cargo resolves optional
-  dependencies into the lockfile regardless. A release waits on esp-radio, which
-  is also a good moment to wait for a stable esp-hal 1.2.0 rather than an `-rc`.
+  dependencies into the lockfile regardless. esp-radio is now the *only* thing
+  holding a release: esp-hal 1.2 is published stable and this crate requires it
+  as `1.2`, so consumers no longer need a pre-release opt-in.
 
-- **Ported to the esp-hal 1.2 stack** — `esp-hal` `=1.2.0-rc.0`, `esp-radio`
+- **Ported to the esp-hal 1.2 stack** — `esp-hal` `1.2`, `esp-radio`
   `=1.0.0-beta.0`, `esp-sync` `=0.3.0`, `esp-alloc` `=0.11.0`, `esp-rtos`
   `=0.4.0`, `esp-bootloader-esp-idf` `=0.6.0`, `esp-rom-sys` `=0.1.5`; the fork
-  used for local/example builds moves to `local-main`. Breaking for consumers,
-  in four places:
+  used for local/example builds moves to `local-1.2`, which sits on upstream's
+  stable 1.2.1. `esp-hal` is deliberately **not** exact-pinned: an exact pin
+  cannot accept a patch release, so cargo keeps a second esp-hal beside the
+  patched one and the clash surfaces as an `esp-riscv-rt` links collision that
+  names neither the pin nor the cause. Breaking for consumers, in four places:
 
   - **`SystemResources::sw_int` is a `board::SoftwareInterrupts`**, holding the
     four `FROM_CPU_INTRn` singletons as `intr0`..`intr3`. esp-hal removed
@@ -145,15 +149,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   MSRV is unchanged at **1.96**, still above the esp-hal family's own (now
   1.95). No behavioural change is intended on either board.
 
-- **The esp-hal fork shrank by two thirds.** `local-1.1.2` carried 25 patches on
-  top of upstream; `local-main` carries **9**. esp-hal 1.2 absorbed the rest —
-  the SPI `Cell`/`DmaState` data races, the ESP32 SPI hang, RX-descriptor-fault
-  recovery, the zero-copy `write_async` path, the USB-serial fixes, and the
-  `esp32s3` PAC renames that made the CoreS3 consumer pin necessary in the first
-  place. Where upstream now solves a problem we had patched, this crate takes
-  upstream's solution. The README lists the 9 that genuinely remain, and says to
-  re-derive that list with `git log esp-hal-v1.2.0-rc.0..<rev>` rather than trust
-  the table after a bump.
+- **The fork rebased onto stable esp-hal 1.2.1**, and carries **40** commits on
+  top of it. Sixteen of the previous branch's 25 patches were absorbed by esp-hal
+  1.2 outright — the SPI `Cell`/`DmaState` data races, the ESP32 SPI hang, the
+  zero-copy `write_async` path, the USB-serial fixes, and the `esp32s3` PAC
+  renames that made the CoreS3 consumer pin necessary. The count rose anyway,
+  because the fork picked up an esp32s31 port and further SPI/DMA, linker and
+  diagnostic work. Where upstream solves a problem we had patched, this crate
+  takes upstream's solution. The README groups the 40 and says to re-derive with
+  `git log esp-hal-v1.2.1..<rev>` rather than trust it after a bump.
 
 - **`trouble-host` moves to 0.7**, releasing a hold that was never about
   trouble-host: it needs bt-hci 0.9, and the fork's `esp-radio` now links 0.9
@@ -163,8 +167,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   here is the fork's.
 
 - **`oxivgl`/`oxivgl-sys` are temporarily `[patch]`ed to a git rev.** Published
-  oxivgl 0.8.0 requires `esp-hal ^1.1.0`, which cannot select a `1.2.0-rc.0`
-  pre-release, and it is an *unconditional* dev-dependency (cargo forbids
+  oxivgl 0.8.0 names the esp-hal 1.1 series, which cannot select 1.2, and it is
+  an *unconditional* dev-dependency (cargo forbids
   optional dev-deps) — so it blocked **every** example target, not just the LVGL
   ones. The pinned rev is oxivgl's `v0.8.0` **plus its own esp-hal 1.2 bump**
   (emobotics/oxivgl#13), deliberately not its master, which carries an unrelated
