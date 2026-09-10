@@ -749,35 +749,30 @@ Currently wired for **CoreS3**; Fire27 is next.
 
 ## Dependencies & the esp-hal fork
 
-The **library** depends only on **stock crates.io** crates (`esp-hal` 1.2.0-rc.0,
+The **library** depends only on **stock crates.io** crates (`esp-hal` 1.2,
 `esp-radio` 1.0.0-beta.0, `esp-sync`, `esp-alloc`) — it uses no fork-specific API
 (the 1-Wire-over-RMT driver is vendored in-tree; see `driver::onewire`).
 
 The **examples**, and all local workspace builds, are redirected to a fork —
-[`emobotics-dev/esp-hal`](https://github.com/emobotics-dev/esp-hal/tree/local-main) —
-via `[patch.crates-io]`. It is esp-hal 1.2.0-rc.0 plus **nine** ESP32 patches
-that are not upstream yet:
+[`emobotics-dev/esp-hal`](https://github.com/emobotics-dev/esp-hal/tree/local-1.2) —
+via `[patch.crates-io]`. It is upstream's stable **esp-hal 1.2.1** plus **40**
+commits that are not upstream, in four groups:
 
 | | |
 |---|---|
-| `fix(dma)` | make GDMA FIFO over/underflow interrupts reachable and clearable |
-| `fix(spi)` | pre-encode the command phase so it reaches the wire MSB-first |
-| `feat(spi)` | arm a DMA transfer without a waiter, for ISR-chained drivers |
-| `fix(i2c)` | recover on every NACK; drop the misattributed radio-protection |
-| `fix(esp-println)` | bound the ESP32 UART write critical section |
-| `dma`, `task` | remove two UB sites found by an aliasing audit |
-| `feat(esp-rtos)` | per-task stack high-water marks |
-| `diag(esp-alloc)` | log OOM with size + heap state |
-| `log` | millisecond timestamps, colour only the severity |
+| esp32s31 bring-up | the bulk of it — device metadata, PHY/radio adapters, blob follow-ups, ADC and GPIO fixes |
+| SPI/DMA | RX-descriptor-fault recovery, the post-DONE busy re-wake, three `Cell`/ordering races, MSB-first command phase, waiterless arming, GDMA FIFO interrupts |
+| linker / stack | radio-blob `.bss` anchoring, a `MAIN_STACK_MIN_SIZE` assert, APP-core ROM stack reclaim, an ESP32-S3 writable-segment fix, stack-guard `DBREAKC` |
+| diagnostics | per-task stack high-water marks, OOM logging with heap state, bounded ESP32 UART critical section, I2C NACK recovery, millisecond log timestamps |
 
-**The fork shrank by two thirds at the 1.2 port**: the `local-1.1.2` branch
-carried 25 patches, and esp-hal 1.2 absorbed 16 of them — the SPI data races,
-the ESP32 SPI hang, the RX-descriptor-fault recovery, the zero-copy
-`write_async` path, the USB-serial fixes, and the PAC renames that made the
-CoreS3 consumer pin necessary. Those are upstream's code now, not ours; the
-list above is what genuinely remains. Re-derive it with
-`git log esp-hal-v1.2.0-rc.0..<rev>` against the fork rather than trusting this
-table after the next bump.
+Do not trust that grouping after the next bump — derive it with
+`git log esp-hal-v1.2.1..<rev>` against the fork.
+
+**Note what this list is not.** It is not a set of patches we are carrying
+*instead of* upstream fixes: the fork's previous branch carried 25, and esp-hal
+1.2 absorbed 16 of them outright. The count went up because the fork
+picked up an esp32s31 port and further driver work, not because upstream
+regressed.
 
 Both the `[patch]` and the example git dependencies are pinned to a **commit
 rev**, not a branch, so builds are reproducible. `cargo publish` ignores

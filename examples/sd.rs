@@ -40,6 +40,9 @@ use static_cell::make_static;
 m5stack_core::app_desc!();
 
 /// Bounded SD-init attempts — a dead/absent card must never hang the demo.
+/// Alternating card-read / panel-draw rounds before the mount. Long enough that
+/// a bus that wedges on the swap stops the counter well inside a HIL window.
+const INTERLEAVE_ITERS: u32 = 40;
 const SD_RETRIES: u32 = 5;
 
 /// Card presence handed to `finish_sd`. Flip to `ForceAbsent` to exercise the
@@ -139,6 +142,7 @@ async fn main(spawner: Spawner) {
 
     // Read-only `ls` into display lines (and the log). Done before any draw, so
     // GPIO35 stays MISO on CoreS3 for the whole SD I/O (no DC writes interleave).
+    let strip_buf: &'static mut [u8; STRIP_BYTES] = make_static!([0u8; STRIP_BYTES]);
     let mut lines: alloc::vec::Vec<String> = alloc::vec::Vec::new();
     {
         // With `finish_sd`, the >=74-clock pre-init already ran in the BSP; a
@@ -174,6 +178,35 @@ async fn main(spawner: Spawner) {
             // `StreamSlice` windowed onto it. Cards formatted as a "superfloppy"
             // (FAT right at sector 0, no MBR) fall back to a whole-device slice.
             let mut bs = block_device_adapters::BufStream::<_, 512>::new(sd);
+
+            // Sequencing the two devices tests the mutex, not the sharing.
+            // Alternating is what exposes peripheral state leaking between them
+            // (`display_config`); on CoreS3 it also re-muxes GPIO35 per swap.
+            {
+                let mut draws = 0u32;
+                let mut reads = 0u32;
+                for _ in 0..INTERLEAVE_ITERS {
+                    // `None` here is "no MBR", not a failure, so there is no
+                    // error count to keep: a read that does not come back stops
+                    // the counters instead, which is what this phase watches for.
+                    let _ = first_fat_partition(&mut bs).await;
+                    reads += 1;
+                    draw_panel(
+                        &mut driver.display,
+                        &mut strip_buf[..],
+                        NAME,
+                        "SD+UI interleave",
+                        &["alternating card reads and panel draws"],
+                    )
+                    .await;
+                    draws += 1;
+                    // Repeated on purpose: a one-shot line cannot show progress,
+                    // and a wedged bus stops this counter rather than the board.
+                    log::info!("[sd-ui] draws={} reads={}", draws, reads);
+                    Timer::after_millis(20).await;
+                }
+            }
+
             let (start, end) = match first_fat_partition(&mut bs).await {
                 Some((lba, sectors)) => {
                     log::info!("[sd] MBR FAT partition @ LBA {} ({} sectors)", lba, sectors);
@@ -263,7 +296,6 @@ async fn main(spawner: Spawner) {
         log::info!("[sd] {}", line);
     }
 
-    let strip_buf: &'static mut [u8; STRIP_BYTES] = make_static!([0u8; STRIP_BYTES]);
     let refs: alloc::vec::Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
     loop {
         draw_panel(
