@@ -17,13 +17,22 @@ This file captures the non-obvious constraints; see `README.md` for the API tour
 > example builds are unaffected — `[patch]` gives them the fork, whose esp-radio
 > does track 1.2.
 >
-> A release therefore waits for an esp-radio that names esp-hal 1.2. Re-check
-> **esp-radio**, not esp-hal — the same crate that gated `trouble-host` before
-> it. esp-hal itself is no longer a reason to wait: 1.2 is published stable and
-> this crate requires it as `1.2`, so there is no pre-release opt-in left. Do
-> not exact-pin it — an exact pin cannot accept a patch release, and the
-> resulting duplicate surfaces as an `esp-riscv-rt` links collision that names
-> nothing useful.
+> **0.7.0 therefore ships from git, and that is the decision, not a hold.**
+> Consumers take a `git` + `tag` dependency; `[patch.crates-io]` already gives
+> every build the fork, so a git consumer gets exactly what CI and HIL tested.
+> Releasing means: bump, changelog, tag, push to both remotes. No
+> `cargo publish` step — it cannot resolve, and re-checking each release
+> whether it can is the only thing that changes that.
+>
+> Re-check **esp-radio**, not esp-hal — the same crate that gated
+> `trouble-host` before it. esp-hal itself is no longer a reason to wait: 1.2 is
+> published stable and this crate requires it as `1.2`. Do not exact-pin it — an
+> exact pin cannot accept a patch release, and the duplicate that follows
+> surfaces as an `esp-riscv-rt` links collision naming nothing useful.
+>
+> Making esp-radio `optional` does not rescue publishing: cargo resolves
+> optional dependencies into the lockfile regardless. Measured on the 1.2 stack,
+> not inherited — the conflict returns unchanged.
 
 
 `m5stack-core` publishes to crates.io. The **library** (`src/`, `[dependencies]`)
@@ -46,13 +55,13 @@ must therefore resolve **entirely from crates.io** — no `git =` / `path =` dep
      `docs/` and the named top-level assets. A surprise means `[package]
      include` needs a deliberate edit, never a `--allow-dirty` shrug (#59).
 
-     The number is **stale and deliberately not restated here**: it was 52, and
-     `tools/` is packaged, so #99 (`panel-video.sh`) and #101 (`hil-smoke.sh`)
-     each moved it. It cannot be re-derived on the 1.2 stack either, because
-     part 1 does not resolve (see the note above). **Re-derive and record it in
-     the same commit as the next release** — a count that is confidently wrong
-     is worse than one that admits it is unknown, since the whole point of this
-     check is that a surprise is meaningful.
+     The number is **56**, re-derived at 0.7.0 (it was 52 at 0.6.x; `tools/` is
+     packaged, so #99 `panel-video.sh`, #101 `hil-smoke.sh` and the wifi-pair
+     script each moved it). `--list` works even while part 1 fails to resolve,
+     so this stays checkable on the 1.2 stack. Re-derive it in the same commit
+     as the next release — a count that is confidently wrong is worse than one
+     that admits it is unknown, since the whole point of the check is that a
+     surprise is meaningful.
   3. **Build the packaged crate, not the repo.** Unpack the `.crate` somewhere
      else, add `[workspace]`, and `cargo build --release --features fire27`
      inside it. This is the only check that sees what a consumer gets. 0.6.0
@@ -117,7 +126,7 @@ tools/hil-smoke.sh                        # a curated set, both boards, asserted
 ```
 
 **`tools/hil-smoke.sh` is the regression pass** — `display`, `greyscale`,
-`i2c_scan`, `psram_split`, `multicore` and **`lvgl_threads`** on both boards,
+`i2c_scan`, `psram_split`, `multicore`, **`lvgl_threads`** and **`sd`** on both boards,
 each asserting a line the board must print (`--set ui` adds the `lvgl` demo,
 `--set wifi` needs `WIFI_SSID`). The threaded renderer is in the default set
 deliberately: it is the pattern applications are built on, so a regression
@@ -257,18 +266,18 @@ Pre-1.0 semver as Cargo interprets it: **breaking → bump minor (`0.x`), additi
 2. Build both boards with full features; run the publish-gate check above.
 3. Commit the version bump (commit-message convention: see Layout below),
    tag `v<ver>`.
-4. **Sync the GitHub mirror — required before publishing.** Development lives on
-   Forgejo (LAN-only); crates.io's `repository` link points at the public GitHub
-   mirror, so a published version whose commit/tag isn't on GitHub leaves that
-   link dangling. Push the release commit + tag to `origin` (GitHub) so the
-   mirror matches what you publish: `git push origin master --tags`. (GitHub
+4. **Sync the GitHub mirror — this is now the release itself, not a
+   pre-publish step.** Development lives on Forgejo (LAN-only) and consumers
+   take a `git` + `tag` dependency on the public GitHub mirror, so the tag
+   reaching `origin` *is* what ships: `git push origin master --tags`. (GitHub
    master is force-synced from Forgejo — see Layout; a `master` ruleset may need
    lifting for a force-push if history was rewritten.)
-5. `cargo publish --no-verify` — `--no-verify` because the crate needs an explicit
-   board feature + xtensa target, so cargo's default host verify-build can't run
-   (dual-board builds + `cargo package` are the manual substitute).
-   Note: the `coex` feature has a known xtensa codegen issue; it is not a default
-   and `--no-verify` skips the build, so it does not block publishing.
+5. No `cargo publish`. See the publish gate above — `esp-radio`'s crates.io
+   artifact makes the stock graph unresolvable, and that is upstream's to fix.
+   Re-check it each release; when it resolves, publishing becomes an addition to
+   this list rather than a change to it. (When that day comes: `--no-verify`,
+   because the crate needs an explicit board feature + xtensa target, so cargo's
+   host verify-build cannot run.)
 
 ## Docs hosting (docs.rs is red on purpose)
 
