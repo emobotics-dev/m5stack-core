@@ -1,6 +1,6 @@
 [package]
 name = "m5stack-core"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -269,8 +269,8 @@ esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", 
 # The LVGL examples here take `Buffers::partial(..)` — SPI stripes, which is how
 # both panels are driven — and run LVGL on a native render thread, never on an
 # embassy task, which is what oxivgl's entry points now require.
-oxivgl     = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "cfae5cc33f0b8313056ee0012d0b8038c950f039" }
-oxivgl-sys = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "cfae5cc33f0b8313056ee0012d0b8038c950f039" }
+oxivgl     = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "cd10a70bd26c15b7b38d2877a94d41bceb2e2615" }
+oxivgl-sys = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "cd10a70bd26c15b7b38d2877a94d41bceb2e2615" }
 
 [workspace]
 # `m5stack-core-build` is a HOST crate, and a member — including an implicit one,
