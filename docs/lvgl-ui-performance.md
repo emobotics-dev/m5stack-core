@@ -208,8 +208,9 @@ question is not reopened from scratch.
 ## Reference measurements
 
 Full harness sweep, both boards, 31 fps target, profiler off. CoreS3 runs the
-render loop on the APP core; Fire27 runs render and flush on PRO (`ui-app-core`
-hangs there — issue #65). Useful for sizing a UI against something real.
+render loop on the APP core; Fire27 runs render and flush on PRO. Useful for
+sizing a UI against something real. (`ui-app-core` wedged on Fire27 until #65
+was fixed; these numbers predate the fix and were not re-measured with it.)
 
 **CoreS3 (ESP32-S3)**
 
