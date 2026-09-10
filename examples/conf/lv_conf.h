@@ -64,7 +64,11 @@
 #define LV_DRAW_TRANSFORM_USE_MATRIX            0
 
 #define LV_DRAW_LAYER_MAX_MEMORY         0             /*[bytes] 0=no limit*/
-#define LV_DRAW_LAYER_SIMPLE_BUF_SIZE    (24 * 1024)   /*[bytes]*/
+/* 8 KiB, not LVGL's stock 24: this is the chunk a layer is sliced into, not a
+ * size anything requires, and 24 KiB is unservable on fire27 once BLE is up —
+ * ~21.5 KB free there, split across two regions. LVGL treats the failure as
+ * transient and retries, so the board watchdogs instead of reporting it. */
+#define LV_DRAW_LAYER_SIMPLE_BUF_SIZE    (8 * 1024)    /*[bytes]*/
 #define LV_DRAW_THREAD_STACK_SIZE    (8 * 1024)   /*[bytes]*/
 
 #define LV_USE_DRAW_SW 1
