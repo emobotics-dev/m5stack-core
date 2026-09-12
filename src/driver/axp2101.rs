@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Minimal AXP2101 PMIC driver for M5Stack CoreS3 (I2C 0x34).
 //!
-//! Only DLDO1 (backlight), battery voltage ADC, and VBUS detection are used.
+//! Only DLDO1 (backlight), battery voltage ADC, VBUS detection and soft
+//! power-off are used.
 //!
 //! Register map (verified against XPowersLib / CircuitPython_AXP2101):
 //!   0x00  Power status    bit 3 = VBUS present
+//!   0x10  Common config   bit 0 = soft power-off (also PWRON-shut / PWROK / discharge)
 //!   0x34  VBAT ADC high   bits[5:0] = high 6 bits of 14-bit reading (1 mV/LSB)
 //!   0x35  VBAT ADC low    bits[7:0] = low 8 bits
 //!   0x90  LDO enable      bit 7 = DLDO1 enable
@@ -17,6 +19,7 @@ use thiserror_no_std::Error;
 use crate::io::shared_i2c::SharedI2cBus;
 
 const REG_PWR_STATUS: u8 = 0x00;
+const REG_COMMON_CONFIG: u8 = 0x10;
 const REG_ADC_EN: u8 = 0x30; // ADC channel enable (XPowersLib: ADC_CHANNEL_CTRL)
 const REG_LDO_EN: u8 = 0x90;
 const REG_DLDO1_VOL: u8 = 0x99;
@@ -28,6 +31,7 @@ const DLDO1_VOL_STEP_MV: u16 = 100;
 const DLDO1_EN_BIT: u8 = 0x80; // bit 7
 const VBUS_PRESENT_BIT: u8 = 0x08; // bit 3
 const VBAT_ADC_EN_BIT: u8 = 0x01; // REG 0x30 bit 0 = battery-voltage ADC
+const SOFT_PWROFF_BIT: u8 = 0x01; // REG 0x10 bit 0
 
 #[derive(Debug, Error)]
 pub enum Axp2101Error {
@@ -91,6 +95,30 @@ impl Axp2101Driver {
         };
         self.write_reg(REG_LDO_EN, en_val).await?;
         Ok(())
+    }
+
+    /// Soft power-off: drop every rail and stay down until the power key is
+    /// pressed.
+    ///
+    /// The deepest off state CoreS3 has: every rail down, against the ~10-30 mA
+    /// an ESP deep sleep still leaves on VDD_3V3 (AW9523B, FT6336U, LCD logic,
+    /// this chip). The power key reaches PWRON and nothing else, which is
+    /// exactly what brings the rails back.
+    ///
+    /// The alternative is an ESP deep sleep woken by touch: TOUCH_INT ->
+    /// AW9523B P1_2 -> AW9523B INTN -> GPIO21, an RTC IO (M5Unified uses it as
+    /// its CoreS3 `_wakeupPin`). That trades the residual draw for a nicer wake
+    /// gesture; this trades the gesture for the draw.
+    ///
+    /// Read-modify-write — REG 0x10 also holds the PWRON-shutdown, PWROK-pin
+    /// and internal-discharge configuration.
+    ///
+    /// Returns only if the write failed; on success the caller is gone with the
+    /// rails. Note the PMIC powers back up on its own while VBUS is present.
+    pub async fn power_off(&mut self) -> Result<(), Axp2101Error> {
+        let cfg = self.read_reg(REG_COMMON_CONFIG).await?;
+        self.write_reg(REG_COMMON_CONFIG, cfg | SOFT_PWROFF_BIT)
+            .await
     }
 
     /// Enable the battery-voltage ADC channel (REG 0x30 bit 0). Must be called

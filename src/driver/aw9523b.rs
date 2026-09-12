@@ -2,10 +2,14 @@
 //! AW9523B I2C GPIO expander driver for M5Stack CoreS3 (I2C 0x58).
 //!
 //! Register map (AW9523B English datasheet V1.5, §5 "Register Description"):
+//!   0x00  Input P0    port 0 pin levels; READING CLEARS the interrupt
+//!   0x01  Input P1     port 1 pin levels; READING CLEARS the interrupt
 //!   0x02  Output P0   output latch for port 0 (default 0x00)
 //!   0x03  Output P1   output latch for port 1 (default 0x00)
 //!   0x04  Config P0   direction: 0=output, 1=input (default 0xFF = all input)
 //!   0x05  Config P1   direction: 0=output, 1=input (default 0xFF = all input)
+//!   0x06  Int P0      interrupt mask: 0=enabled, 1=DISABLED (default 0x00)
+//!   0x07  Int P1      interrupt mask, port 1
 //!   0x12  LEDMODE P0  0=LED current mode, 1=GPIO push-pull (default 0x00)
 //!   0x13  LEDMODE P1  0=LED current mode, 1=GPIO push-pull (default 0x00)
 //!
@@ -17,7 +21,14 @@
 //!   P1_0  CAM_RST     camera reset (active-LOW)
 //!   P1_1  LCD_RST     ILI9342C reset (active-LOW)
 //!   P1_2  TOUCH_INT   FT6336U interrupt (input)
-//!   P1_3  AW_INT      AW9523B interrupt output (active-LOW, open-drain)
+//!   P1_3  AW_INT      the chip's own INTN, looped back as an input
+//!
+//! The INTN **pin** leaves the expander and reaches the ESP32-S3 on **GPIO21**
+//! (M5Unified's CoreS3 `_wakeupPin`, commented there as `I2C_INT`). So the
+//! touch chain is `FT6336U TOUCH_INT -> P1_2 -> INTN -> GPIO21`, which makes
+//! touch a usable deep-sleep wake source: GPIO21 is an RTC IO. The `P1_3`
+//! entry above is the loopback, NOT the end of the chain -- reading it as the
+//! end is how this file previously implied touch could not wake the board.
 //!   P1_7  BOOST_EN    active-HIGH — enables the SY7088 5V boost converter
 //!
 //! NOTE: the BUS_OUT_EN polarity was verified active-HIGH against M5Unified
@@ -39,10 +50,14 @@ use crate::io::shared_i2c::SharedI2cBus;
 
 pub const ADDR: u8 = 0x58;
 
+const REG_INPUT_P0: u8 = 0x00;
+const REG_INPUT_P1: u8 = 0x01;
 const REG_OUTPUT_P0: u8 = 0x02;
 const REG_OUTPUT_P1: u8 = 0x03;
 const REG_CONFIG_P0: u8 = 0x04;
 const REG_CONFIG_P1: u8 = 0x05;
+const REG_INT_P0: u8 = 0x06; // interrupt mask: 1 = DISABLED
+const REG_INT_P1: u8 = 0x07;
 const REG_GCR: u8 = 0x11; // Global Control: bit4 = P0 push-pull (1) vs open-drain (0)
 const REG_LEDMODE_P0: u8 = 0x12;
 const REG_LEDMODE_P1: u8 = 0x13;
@@ -63,6 +78,11 @@ pub const P1_BOOST_EN: u8 = 0x80; // P1_7 — active-HIGH: SY7088 5V boost conve
 pub const P1_TOUCH_INT: u8 = 0x04; // P1_2 (input)
 #[allow(dead_code)]
 pub const P1_AW_INT: u8 = 0x08; // P1_3 (input)
+
+/// Every port-0 interrupt masked.
+const INT_P0_ALL_MASKED: u8 = 0xFF;
+/// Port 1 with only the touch line able to pull INTN low.
+const INT_P1_TOUCH_ONLY: u8 = !P1_TOUCH_INT;
 
 // P1: P1_0 (CAM_RST), P1_1 (LCD_RST) → outputs; rest inputs
 const CONFIG_P1_VAL: u8 = !(P1_CAM_RST | P1_LCD_RST);
@@ -119,6 +139,37 @@ impl Aw9523bDriver {
     async fn clear_bits(&mut self, reg: u8, mask: u8) -> Result<(), Aw9523bError> {
         let val = self.read_reg(reg).await?;
         self.write_reg(reg, val & !mask).await
+    }
+
+    /// Let ONLY the touch line pull `INTN` low, and clear anything pending.
+    ///
+    /// `INTN` reaches the ESP32-S3 on GPIO21, so this is what makes a touch end
+    /// a deep sleep. Two halves, both needed:
+    ///
+    /// * **Mask everything else.** The mask defaults to all-enabled, so any
+    ///   input pin changing would assert `INTN` and wake the board for
+    ///   something that is not a touch.
+    /// * **Read both input ports.** `INTN` latches until an input register is
+    ///   read. A sleep entered with it already asserted ends immediately —
+    ///   esp-hal wakes on the *level*, not on the edge — which reads exactly
+    ///   like a board that refuses to sleep.
+    ///
+    /// Call it immediately before sleeping, not at init: anything that touches
+    /// the panel in between re-asserts `INTN`.
+    pub async fn arm_touch_interrupt(&mut self) -> Result<(), Aw9523bError> {
+        self.write_reg(REG_INT_P0, INT_P0_ALL_MASKED).await?;
+        self.write_reg(REG_INT_P1, INT_P1_TOUCH_ONLY).await?;
+        self.read_reg(REG_INPUT_P0).await?;
+        self.read_reg(REG_INPUT_P1).await?;
+        Ok(())
+    }
+
+    /// Is the touch line asserted right now? (`P1_2` is active-LOW.)
+    ///
+    /// Reading the port also clears `INTN`, so this doubles as the "is the pad
+    /// at its wake level?" check a caller needs before sleeping.
+    pub async fn touch_asserted(&mut self) -> Result<bool, Aw9523bError> {
+        Ok(self.read_reg(REG_INPUT_P1).await? & P1_TOUCH_INT == 0)
     }
 
     /// Set LEDMODE to GPIO, configure P1 outputs, set up P0_0 (TOUCH_RST) via RMW.
