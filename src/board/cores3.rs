@@ -52,8 +52,8 @@ use embassy_time::{Duration, Timer};
 
 use crate::board::spi2::Spi2Resources;
 use crate::board::{SoftwareInterrupts, SystemResources};
-use crate::driver::aw9523b::{Aw9523bDriver, Aw9523bResources};
-use crate::driver::axp2101::Axp2101Driver;
+use crate::driver::aw9523b::{Aw9523bDriver, Aw9523bError, Aw9523bResources};
+use crate::driver::axp2101::{Axp2101Driver, Axp2101Error};
 use crate::io::shared_i2c::SharedI2cBus;
 
 /// AXP2101 PMIC I2C address on CoreS3.
@@ -168,6 +168,44 @@ pub async fn power_display_reset(i2c: &'static SharedI2cBus) {
     if let Err(e) = axp.set_dldo1(true, BACKLIGHT_MV).await {
         error!("AXP2101 backlight enable failed: {:?}", e);
     }
+}
+
+/// Drop every rail via the AXP2101. The board stays down until the power key
+/// is pressed, which reaches the PMIC's PWRON directly.
+///
+/// The counterpart to [`power_display_reset`], and subject to the same rule:
+/// run it on the core that owns the I2C IRQ (APP core on the regulator).
+///
+/// Unlike the bring-up this is **not** best-effort — it returns the error
+/// instead of logging it, because a caller whose power-off failed is still
+/// running and has to say so. On success it does not return at all.
+///
+/// The rails come back on their own while VBUS is present; the PMIC treats
+/// that as a fresh power-on.
+pub async fn power_off(i2c: &'static SharedI2cBus) -> Result<(), Axp2101Error> {
+    Axp2101Driver::new(i2c, AXP2101_ADDR).power_off().await
+}
+
+/// Turn the panel backlight off (AXP2101 DLDO1).
+///
+/// Deep sleep does not touch the PMIC, so without this the board sleeps with a
+/// lit screen — the most visible half of its draw, and the half a user reads as
+/// "it did not turn off".
+pub async fn backlight_off(i2c: &'static SharedI2cBus) -> Result<(), Axp2101Error> {
+    Axp2101Driver::new(i2c, AXP2101_ADDR)
+        .set_dldo1(false, BACKLIGHT_MV)
+        .await
+}
+
+/// Get the expander ready for a touch-woken deep sleep, and say whether the
+/// pad is clear.
+///
+/// `false` means the touch line is asserted right now, so a sleep would end the
+/// moment it began — the caller should not sleep yet.
+pub async fn arm_touch_wake(i2c: &'static SharedI2cBus) -> Result<bool, Aw9523bError> {
+    let mut aw = Aw9523bDriver::new(Aw9523bResources { i2c });
+    aw.arm_touch_interrupt().await?;
+    Ok(!aw.touch_asserted().await?)
 }
 
 // --- GPIO35 MISO/DC mux -----------------------------------------------------
@@ -317,6 +355,15 @@ pub struct Board {
     /// GDMA channel for [`Self::spi3`] — any free channel works, this is just
     /// not the one `spi2` already owns (`DMA_CH0`).
     pub spi3_dma: AhbGdmaChannel<'static>,
+    /// AW9523B `INTN` (GPIO21) — the expander's interrupt output, and with it
+    /// the touch line: `FT6336U TOUCH_INT -> AW9523B P1_2 -> INTN -> GPIO21`.
+    ///
+    /// Active-LOW open-drain, and an **RTC IO**, so it is the board's
+    /// deep-sleep wake source (M5Unified calls it `_wakeupPin`). Nothing in
+    /// this BSP drives the touch panel from it — `TouchButtons` polls over I2C
+    /// — so it is handed to the application whole. See
+    /// [`Aw9523bDriver::arm_touch_interrupt`].
+    pub touch_int: AnyPin<'static>,
     /// SK6812 LED bars data pin (M-Bus pin 23 → GPIO13 on CoreS3), driven over
     /// RMT ([`crate::driver::sk6812::Sk6812Driver`]). The M5GO bottom's 5 V LED
     /// rail is gated by the AW9523B — see `Aw9523bDriver::enable_bus_5v`.
@@ -392,6 +439,7 @@ impl Board {
             pcnt: peripherals.PCNT,
             spi3: AnySpi::from(peripherals.SPI3),
             spi3_dma: peripherals.DMA_CH1.into(),
+            touch_int: AnyPin::from(peripherals.GPIO21),
             sk6812: AnyPin::from(peripherals.GPIO13),
             psram: peripherals.PSRAM,
             m5bus: M5Bus {
