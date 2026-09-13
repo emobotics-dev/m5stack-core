@@ -105,7 +105,7 @@ mod physical {
     use async_button::{Button, ButtonConfig, ButtonEvent as AsyncButtonEvent, Mode};
     use embassy_futures::select::{Either3, select3};
     use embassy_time_04::Duration;
-    use esp_hal::gpio::{Input, InputConfig, Pull};
+    use esp_hal::gpio::{AnyPin, Input, InputConfig, Pin, Pull};
 
     use super::{ButtonAction, ButtonEvent, ButtonId, ButtonResources, ButtonTiming};
 
@@ -149,10 +149,12 @@ mod physical {
                     config,
                 )
             };
+            let center_pin = self.center.number();
             Buttons {
                 left: make(self.left),
                 center: make(self.center),
                 right: make(self.right),
+                center_pin,
             }
         }
     }
@@ -162,6 +164,32 @@ mod physical {
         left: Button<Input<'a>>,
         center: Button<Input<'a>>,
         right: Button<Input<'a>>,
+        /// GPIO number of the centre button, kept so [`Buttons::into_wake_pin`]
+        /// can hand the pin back: `async_button::Button` owns its pin and
+        /// exposes no accessor.
+        center_pin: u8,
+    }
+
+    impl Buttons<'static> {
+        /// Give up the debounced drivers and return the centre button as a plain
+        /// input, for arming it as a deep-sleep wake source.
+        ///
+        /// On Fire27 that is button B, GPIO38 — an RTC IO, active-low, pulled up
+        /// externally (GPIO34-39 have no internal pulls on the ESP32, so the
+        /// board's resistor is what holds it high in sleep). Arming the wake is
+        /// application policy: which button, and whether to sleep at all.
+        pub fn into_wake_pin(self) -> Input<'static> {
+            let number = self.center_pin;
+            // Every driver built from these pins is dropped here, before the
+            // steal below. Nothing else was ever given the pin: `make_buttons`
+            // moved it into `self.center`, which this consumes.
+            drop(self);
+            // SAFETY: the only instance of this pin was the `Input` inside
+            // `self.center`, dropped on the line above, so no other driver for
+            // it exists and none can be created from this crate's resources.
+            let pin = unsafe { AnyPin::steal(number) };
+            Input::new(pin, InputConfig::default().with_pull(Pull::Up))
+        }
     }
 
     impl Buttons<'_> {
