@@ -105,7 +105,7 @@ mod physical {
     use async_button::{Button, ButtonConfig, ButtonEvent as AsyncButtonEvent, Mode};
     use embassy_futures::select::{Either3, select3};
     use embassy_time_04::Duration;
-    use esp_hal::gpio::{Input, InputConfig, Pull};
+    use esp_hal::gpio::{AnyPin, Input, InputConfig, Pin, Pull};
 
     use super::{ButtonAction, ButtonEvent, ButtonId, ButtonResources, ButtonTiming};
 
@@ -149,10 +149,16 @@ mod physical {
                     config,
                 )
             };
+            let pins = [
+                self.left.number(),
+                self.center.number(),
+                self.right.number(),
+            ];
             Buttons {
                 left: make(self.left),
                 center: make(self.center),
                 right: make(self.right),
+                pins,
             }
         }
     }
@@ -162,6 +168,34 @@ mod physical {
         left: Button<Input<'a>>,
         center: Button<Input<'a>>,
         right: Button<Input<'a>>,
+        /// GPIO numbers of left, centre and right, kept so
+        /// [`Buttons::into_wake_pins`] can hand the pins back:
+        /// `async_button::Button` owns its pin and exposes no accessor.
+        pins: [u8; 3],
+    }
+
+    impl Buttons<'static> {
+        /// Give up the debounced drivers and return the three buttons as plain
+        /// inputs, left, centre, right, for arming them as deep-sleep wake sources.
+        ///
+        /// On Fire27 that is A/B/C, GPIO39/38/37 — RTC IOs, active-low, pulled up
+        /// externally (GPIO34-39 have no internal pulls on the ESP32, so the
+        /// board's resistors hold them high in sleep). Arming is application
+        /// policy: which buttons, and whether to sleep at all.
+        pub fn into_wake_pins(self) -> [Input<'static>; 3] {
+            let pins = self.pins;
+            // Every driver built from these pins is dropped here, before the
+            // steals below. `make_buttons` moved each pin into a field of `self`,
+            // which this consumes, so nothing else was ever given one.
+            drop(self);
+            pins.map(|number| {
+                // SAFETY: the only instance of this pin was the `Input` inside
+                // `self`, dropped above, so no other driver for it exists and
+                // none can be created from this crate's resources.
+                let pin = unsafe { AnyPin::steal(number) };
+                Input::new(pin, InputConfig::default().with_pull(Pull::Up))
+            })
+        }
     }
 
     impl Buttons<'_> {
