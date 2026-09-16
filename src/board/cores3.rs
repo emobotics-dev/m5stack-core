@@ -92,7 +92,14 @@ fn aw_fault_inject_active(tries: u32) -> bool {
 }
 
 /// Power + display bring-up over the shared I2C bus: AW9523B IO-expander
-/// (`LCD_RST` + touch reset) then AXP2101 PMIC backlight (DLDO1 @ 3.3 V).
+/// (`LCD_RST` + touch reset).
+///
+/// **The panel comes up dark.** Lighting it is [`set_backlight`], and it is the
+/// caller's call because only the caller knows when the panel holds something
+/// worth showing: the ILI9342C keeps its own framebuffer across a CPU reset, so
+/// a backlight switched on here — before the display is even initialised —
+/// re-lights the *previous* boot's last frame for as long as bring-up takes.
+/// Callers that do not care can switch it on immediately after this returns.
 ///
 /// A [`AW9523B_SETTLE_MS`] wait precedes the first AW9523B access so the expander
 /// is out of reset (its `RSTN` follows `AXP_PG`) before we touch the bus — this
@@ -164,10 +171,6 @@ pub async fn power_display_reset(i2c: &'static SharedI2cBus) {
     if let Err(e) = aw.touch_rst_pulse().await {
         error!("AW9523B TOUCH RST failed: {:?}", e);
     }
-    let mut axp = Axp2101Driver::new(i2c, AXP2101_ADDR);
-    if let Err(e) = axp.set_dldo1(true, BACKLIGHT_MV).await {
-        error!("AXP2101 backlight enable failed: {:?}", e);
-    }
 }
 
 /// Drop every rail via the AXP2101. The board stays down until the power key
@@ -186,14 +189,23 @@ pub async fn power_off(i2c: &'static SharedI2cBus) -> Result<(), Axp2101Error> {
     Axp2101Driver::new(i2c, AXP2101_ADDR).power_off().await
 }
 
-/// Turn the panel backlight off (AXP2101 DLDO1).
+/// Switch the panel backlight (AXP2101 DLDO1) on or off.
 ///
-/// Deep sleep does not touch the PMIC, so without this the board sleeps with a
-/// lit screen — the most visible half of its draw, and the half a user reads as
-/// "it did not turn off".
-pub async fn backlight_off(i2c: &'static SharedI2cBus) -> Result<(), Axp2101Error> {
+/// One function rather than a pair, because both directions are the same write
+/// and both have callers. **On** is how a board lights the panel once it holds
+/// a frame worth showing — [`power_display_reset`] deliberately leaves it dark,
+/// and this is the earliest honest moment. **Off** is what deep sleep needs:
+/// sleep does not touch the PMIC, so without it the board sleeps with a lit
+/// screen — the most visible half of its draw, and the half a user reads as "it
+/// did not turn off". It is also how a board goes dark on demand while it keeps
+/// running.
+///
+/// Not best-effort, unlike the bring-up: the error is returned, because a
+/// caller whose panel stayed dark is the one that has to explain the blank
+/// screen.
+pub async fn set_backlight(i2c: &'static SharedI2cBus, on: bool) -> Result<(), Axp2101Error> {
     Axp2101Driver::new(i2c, AXP2101_ADDR)
-        .set_dldo1(false, BACKLIGHT_MV)
+        .set_dldo1(on, BACKLIGHT_MV)
         .await
 }
 
