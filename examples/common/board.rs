@@ -214,6 +214,11 @@ pub async fn init_display(
         SpiDeviceWithConfig::new(bus, display_cs, cfg.with_frequency(Rate::from_khz(40_000)));
     let di = SpiInterface::new(device, dc);
     let display = display::init_ili9342c(di).await.expect("display init");
+    // Light it only now: the panel keeps the previous boot's frame until the
+    // init above, so an earlier backlight shows that instead of this example.
+    if let Err(e) = m5stack_core::board::cores3::set_backlight(i2c, true).await {
+        log::warn!("AXP2101 backlight enable failed: {:?}", e);
+    }
     (display, i2c)
 }
 
@@ -393,6 +398,10 @@ mod lvgl_bus {
             .into_display_only(dma_rx, dma_tx)
             .await
             .expect("display init");
+        // After the init, for the reason `init_display` gives above.
+        if let Err(e) = m5stack_core::board::cores3::set_backlight(i2c, true).await {
+            log::warn!("AXP2101 backlight enable failed: {:?}", e);
+        }
         (dbus, i2c)
     }
 }

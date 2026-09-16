@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: `cores3::power_display_reset` no longer switches the backlight
+  on, and `cores3::backlight_off` is now `cores3::set_backlight(i2c, on)`.**
+  The bring-up lit DLDO1 before the display was initialised, and the ILI9342C
+  keeps its framebuffer across a CPU reset — so the first thing a user saw after
+  a restart was the *previous* boot's last frame, held for the whole of display
+  init. Nothing in the driver could clear it, because the backlight was already
+  on before any caller got the panel back. Lighting it is now the caller's, at
+  the point it has a frame: the three in-tree examples do it immediately after
+  their display init. The two directions were also one register write behind two
+  names; `set_backlight` is that write, and `on` is no longer reachable only as
+  a side effect of bring-up.
+
 ## [0.7.0] - 2026-09-09
 
 Breaking: the esp-hal 1.2 port changes four public surfaces (see *Changed*).

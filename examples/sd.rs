@@ -112,6 +112,11 @@ async fn main(spawner: Spawner) {
     {
         let i2c = common::board::init_i2c_shared(board.i2c0);
         m5stack_core::board::cores3::power_display_reset(i2c).await;
+        // This example's display comes up later, in `finish()`; it has no frame
+        // to protect, so it takes the light straight away.
+        if let Err(e) = m5stack_core::board::cores3::set_backlight(i2c, true).await {
+            log::warn!("AXP2101 backlight enable failed: {:?}", e);
+        }
     }
 
     // DMA buffers for the shared bus: RX one SD block (512 B), TX one display
