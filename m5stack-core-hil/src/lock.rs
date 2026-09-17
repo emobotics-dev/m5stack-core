@@ -369,7 +369,7 @@ mod tests {
 
     /// Poisoning is irrelevant here: the guarded data is `()`.
     fn no_fork_guard() -> std::sync::MutexGuard<'static, ()> {
-        NO_FORK_WHILE_ASSERTING_RELEASE.lock().unwrap_or_else(|e| e.into_inner())
+        NO_FORK_WHILE_ASSERTING_RELEASE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Unique by creation, not by name: a pid is namespace-local, so two
@@ -380,7 +380,8 @@ mod tests {
             let d = base.join(format!("hil-lock-test-{}-{}-{}", process::id(), name, n));
             match fs::create_dir(&d) {
                 Ok(()) => return d,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                // Taken by another test in this process: try the next index.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => panic!("cannot create scratch dir {}: {e}", d.display()),
             }
         }

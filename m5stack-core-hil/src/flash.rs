@@ -149,15 +149,39 @@ pub struct FlashConfig {
     /// own default is 40 MHz, code runs from flash by XIP, and a measurement
     /// must not silently depend on which tool wrote the image.
     pub flash_freq: Option<String>,
+    /// `--baud`: how fast espflash talks to the ROM loader while writing.
+    ///
+    /// Defaults to 921 600 for the same reason `flash_freq` defaults to 80 MHz
+    /// — espflash's own default is 115 200, and at that rate a write is minutes
+    /// rather than seconds and dominates every edit-test cycle. `None` leaves
+    /// espflash's default.
+    ///
+    /// This is **not** [`crate::config::BoardConfig::baud`], which is the
+    /// console rate. On a USB-CDC/JTAG board the write rate is ignored (the
+    /// link is USB); on a board behind a serial bridge it is real.
+    pub baud: Option<u32>,
     /// `--partition-table`. `None` uses espflash's built-in layout.
     pub partition_table: Option<PathBuf>,
 }
+
+/// The rate every board here is written at unless `hil.toml` says otherwise.
+///
+/// espflash's default is 115 200. Nothing on this rig needs to be that slow,
+/// and the difference is minutes per write on a multi-megabyte image — paid on
+/// every iteration of a debug cycle.
+pub const DEFAULT_WRITE_BAUD: u32 = 921_600;
 
 impl FlashConfig {
     /// The CoreS3 defaults this repo builds with.
     #[must_use]
     pub fn cores3() -> Self {
-        Self { chip: "esp32s3".into(), flash_size: None, flash_freq: Some("80mhz".into()), partition_table: None }
+        Self {
+            chip: "esp32s3".into(),
+            flash_size: None,
+            flash_freq: Some("80mhz".into()),
+            baud: Some(DEFAULT_WRITE_BAUD),
+            partition_table: None,
+        }
     }
 
     /// The Fire27 defaults: a plain ESP32, same 80 MHz reasoning as above.
@@ -170,7 +194,13 @@ impl FlashConfig {
     /// not come up is reported and not measured.
     #[must_use]
     pub fn fire27() -> Self {
-        Self { chip: "esp32".into(), flash_size: None, flash_freq: Some("80mhz".into()), partition_table: None }
+        Self {
+            chip: "esp32".into(),
+            flash_size: None,
+            flash_freq: Some("80mhz".into()),
+            baud: Some(DEFAULT_WRITE_BAUD),
+            partition_table: None,
+        }
     }
 
     /// Defaults for a named `espflash` chip, falling back to the CoreS3's for
@@ -253,6 +283,9 @@ pub fn flash_image(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), Stri
     if let Some(f) = &cfg.flash_freq {
         cmd.args(["--flash-freq", f]);
     }
+    if let Some(b) = cfg.baud {
+        cmd.args(["--baud", &b.to_string()]);
+    }
     let out = cmd.arg(elf).output().map_err(|e| format!("cannot run espflash: {e}"))?;
     if out.status.success() {
         return Ok(());
@@ -264,6 +297,15 @@ pub fn flash_image(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), Stri
         err.lines().rev().take(5).collect::<Vec<_>>().join(" | ")
     ))
 }
+
+/// How many times [`ensure_image`] re-reads the identity after a write.
+///
+/// The capture taken right after a flash is the one most likely to be holed —
+/// the console ring overran in the gap the write itself created — and failing
+/// on the first hole is what sent the caller round to flash again, opening the
+/// next gap. That loop oscillated across both boards for four consecutive runs
+/// without converging, spending a flash cycle each lap.
+const VERIFY_TRIES: usize = 3;
 
 /// Make sure `board` is running `elf`, writing it only if it is not.
 ///
@@ -354,7 +396,6 @@ pub fn ensure_image(
     // flash again, and the next flash opened the next gap — a loop that
     // oscillated across both boards for four consecutive runs without ever
     // converging, spending a flash cycle each lap.
-    const VERIFY_TRIES: usize = 3;
     let (capture, hole) =
         board::read_identity_past_holes(board, l, banner, board::IDENTITY_BUDGET, VERIFY_TRIES, |_, _| {})?;
     board::hole_result("after flashing", hole.as_deref())?;
@@ -516,6 +557,17 @@ mod tests {
         // measurement must not depend on which tool wrote the image.
         assert_eq!(FlashConfig::cores3().flash_freq.as_deref(), Some("80mhz"));
         assert_eq!(FlashConfig::cores3().chip, "esp32s3");
+    }
+
+    #[test]
+    fn every_default_writes_faster_than_espflashs_115200() {
+        // A write left at espflash's default is minutes, and it is paid on
+        // every iteration of a debug cycle. Both board defaults must raise it,
+        // not just the one whose rig happened to be measured.
+        for cfg in [FlashConfig::cores3(), FlashConfig::fire27(), FlashConfig::for_chip("esp32s31")] {
+            let baud = cfg.baud.expect("a default must pin the write rate");
+            assert!(baud > 115_200, "{} writes at espflash's default {baud}", cfg.chip);
+        }
     }
 }
 

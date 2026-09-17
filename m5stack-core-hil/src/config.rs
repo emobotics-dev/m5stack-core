@@ -87,6 +87,13 @@ pub struct BoardConfig {
     pub chip: Option<String>,
     pub flash_size: Option<String>,
     pub flash_freq: Option<String>,
+    /// espflash's `--baud`: the rate an image is WRITTEN at.
+    ///
+    /// Deliberately not `baud`, which is this board's CONSOLE rate. The two
+    /// have been confused on this bench already — see the note on `baud` in
+    /// `hil.toml.example` — and a single key serving both would make that
+    /// mistake unrecoverable rather than merely easy.
+    pub flash_baud: Option<u32>,
     pub partition_table: Option<String>,
 }
 
@@ -152,6 +159,9 @@ impl BoardConfig {
         }
         if let Some(v) = &self.flash_freq {
             c.flash_freq = Some(v.clone());
+        }
+        if let Some(v) = self.flash_baud {
+            c.baud = Some(v);
         }
         if let Some(v) = &self.partition_table {
             c.partition_table = Some(PathBuf::from(v));
@@ -333,6 +343,22 @@ mac = "AA:BB:CC:DD:EE:FF"
         let s3 = c.board(None, "cores3").expect("defined").to_flash_config();
         assert_eq!(s3.chip, "esp32s3");
         assert_eq!(s3.flash_freq.as_deref(), Some("80mhz"));
+        // The write rate is a flash setting and comes from the defaults too. A
+        // board that says nothing must not fall back to espflash's 115 200.
+        assert_eq!(s3.baud, Some(crate::flash::DEFAULT_WRITE_BAUD));
+        assert_eq!(f27.baud, Some(crate::flash::DEFAULT_WRITE_BAUD));
+    }
+
+    #[test]
+    fn flash_baud_is_a_separate_key_from_the_console_baud() {
+        // `baud` is the console rate and `flash_baud` the write rate. Setting
+        // one must not move the other: reading a console at a write rate is how
+        // a working board came back as mojibake and read as a failed boot.
+        let c = Config::parse("[rigs.r.b]\nport = \"/dev/x\"\nid = \"b\"\nbaud = 115200\nflash_baud = 460800\n")
+            .expect("parses");
+        let b = c.board(Some("r"), "b").expect("defined");
+        assert_eq!(b.to_board().expect("addressable").baud, 115_200);
+        assert_eq!(b.to_flash_config().baud, Some(460_800));
     }
 
     /// A port with no id would have to be locked by its tty path, and a lock

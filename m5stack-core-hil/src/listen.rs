@@ -356,15 +356,13 @@ mod boot_isolation {
 
     impl Source for Chunks {
         fn read_available(&mut self, budget: Duration) -> io::Result<Vec<u8>> {
-            match self.0.pop_front() {
-                Some(c) => Ok(c),
-                // Out of script: silent, and it must actually block for the
-                // window or `quiesce` would be measuring nothing.
-                None => {
-                    std::thread::sleep(budget);
-                    Ok(Vec::new())
-                }
+            if let Some(c) = self.0.pop_front() {
+                return Ok(c);
             }
+            // Out of script: silent, and it must actually block for the
+            // window or `quiesce` would be measuring nothing.
+            std::thread::sleep(budget);
+            Ok(Vec::new())
         }
     }
 

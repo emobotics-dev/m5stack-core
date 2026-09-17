@@ -52,6 +52,17 @@ mac = "1C:DB:D4:BA:83:38"
 # flash_freq = "80mhz"          # espflash defaults to 40mhz — see tools/README.md
 # flash_size = "16mb"
 # partition_table = "partitions.csv"
+#
+# `flash_baud` is the rate an image is WRITTEN at, and defaults to 921600 —
+# espflash's own default is 115200, which turns a multi-megabyte write into
+# minutes and is paid on every iteration of a debug cycle. Lower it only for a
+# bridge that cannot keep up; the failure is loud, since `--ensure-image`
+# verifies the write by reading the board back.
+#
+# NOT the same key as `baud` above, which is the CONSOLE rate. Setting the
+# console to a write rate is how a working board once read back as pure
+# mojibake and looked exactly like a failed boot.
+# flash_baud = 921600
 
 
 # A Fire27 sits behind a USB-serial bridge, so its by-id name is not derived
