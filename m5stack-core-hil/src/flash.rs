@@ -298,6 +298,15 @@ pub fn flash_image(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), Stri
     ))
 }
 
+/// How many times [`ensure_image`] re-reads the identity after a write.
+///
+/// The capture taken right after a flash is the one most likely to be holed —
+/// the console ring overran in the gap the write itself created — and failing
+/// on the first hole is what sent the caller round to flash again, opening the
+/// next gap. That loop oscillated across both boards for four consecutive runs
+/// without converging, spending a flash cycle each lap.
+const VERIFY_TRIES: usize = 3;
+
 /// Make sure `board` is running `elf`, writing it only if it is not.
 ///
 /// `l` must already have been reset by the caller and have had its identity
@@ -387,7 +396,6 @@ pub fn ensure_image(
     // flash again, and the next flash opened the next gap — a loop that
     // oscillated across both boards for four consecutive runs without ever
     // converging, spending a flash cycle each lap.
-    const VERIFY_TRIES: usize = 3;
     let (capture, hole) =
         board::read_identity_past_holes(board, l, banner, board::IDENTITY_BUDGET, VERIFY_TRIES, |_, _| {})?;
     board::hole_result("after flashing", hole.as_deref())?;
