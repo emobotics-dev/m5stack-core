@@ -163,25 +163,34 @@ impl<const CODES: usize> Sk6812Driver<CODES> {
         let rmt = Rmt::new(rmt, Rate::from_mhz(80))
             .map_err(|_| Sk6812Error::Config)?
             .into_async();
-        Self::with_channel(rmt.channel0, pin)
+        Self::with_channel(rmt.channel0, pin, crate::board::rmt::ALL_TX_BLOCKS)
     }
 
-    /// Drive `pin` as the LED data line using the given RMT TX channel.
+    /// Drive `pin` as the LED data line using the given RMT TX channel, which
+    /// claims `blocks` of channel RAM from that channel upwards.
     ///
     /// Leaves the rest of the peripheral free — which is the whole point: the
     /// 1-Wire driver needs a TX and an RX channel of its own, and both drivers
     /// used to take the peripheral by value, so a board could have temperature
     /// sensing or light bars but not both.
+    ///
+    /// `blocks` decides whether a frame transmits straight out of channel RAM
+    /// or is refilled by the CPU mid-stream, which is a visible correctness
+    /// matter rather than a tuning knob — [`crate::board::rmt::LED_BLOCKS`] is
+    /// the board's answer, and its module docs carry the reasoning. The claim
+    /// must not reach another channel in use, or `configure_tx` rejects it.
     pub fn with_channel(
         tx: impl TxChannelCreator<'static, Async>,
         pin: AnyPin<'static>,
+        blocks: u8,
     ) -> Result<Self, Sk6812Error> {
         let channel = tx
             .configure_tx(
                 &TxChannelConfig::default()
                     .with_clk_divider(1)
                     .with_idle_output(true)
-                    .with_idle_output_level(Level::Low),
+                    .with_idle_output_level(Level::Low)
+                    .with_memsize(blocks),
             )
             .map_err(|_| Sk6812Error::Config)?
             .with_pin(pin);
