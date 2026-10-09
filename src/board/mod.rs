@@ -19,7 +19,7 @@ pub mod spi2;
 
 use esp_hal::{
     peripherals::{
-        CPU_CTRL, FLASH, FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR,
+        AES, CPU_CTRL, FLASH, FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR,
         Peripherals, RTC_TIMER,
     },
     timer::AnyTimer,
@@ -66,6 +66,12 @@ pub struct SystemResources<'a> {
     /// schedule, and it is why this is a peripheral rather than a convenience
     /// method.
     pub flash: FLASH<'a>,
+    /// AES accelerator — one 16-byte block per `encrypt`/`decrypt` call.
+    ///
+    /// No board wiring, handed out like [`Self::flash`]: a consumer that
+    /// decrypts on a hot path wants it instead of a software cipher, which on
+    /// xtensa is kilobytes of code plus a key schedule per message.
+    pub aes: AES<'a>,
     /// RTC timer singleton — what `Rtc::new` takes as of esp-hal 1.2, which
     /// split it out of `LPWR`. Handed out separately because the two are now
     /// distinct peripherals: a consumer arming the production RWDT
