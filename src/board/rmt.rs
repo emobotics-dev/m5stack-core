@@ -37,10 +37,13 @@ use esp_hal::{
 const RMT_FREQ_MHZ: u32 = 80;
 
 /// 1-Wire RX channel: any channel on the ESP32, an RX-capable one on the S3.
+///
+/// Public because `io::ow_temp::OnewireChannels` names the channel in its type,
+/// and that number is the board's to decide.
 #[cfg(feature = "fire27")]
-const OW_RX: u8 = 2;
+pub const OW_RX: u8 = 2;
 #[cfg(feature = "cores3")]
-const OW_RX: u8 = 4;
+pub const OW_RX: u8 = 4;
 
 /// The peripheral's channels, split for the board's two RMT consumers.
 ///
