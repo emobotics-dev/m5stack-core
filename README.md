@@ -539,7 +539,10 @@ pub async fn pulse_loop(resources: RpmResources<'static>, config: RpmConfig, on_
 // io::pps
 pub struct PpsReadings { pub voltage: f32, pub current: f32, pub temperature: f32, ... }
 pub struct PpsSetpoint { pub current_limit: Option<f32>, pub voltage_limit: Option<f32>, pub enabled: Option<bool> }
-pub async fn pps_loop(resources: PpsResources, on_read: fn(&PpsReadings), get_setpoint: fn() -> PpsSetpoint)
+// `on_input_voltage` is the protection input alone, polled every 100 ms between
+// the 500 ms full cycles: it is one register, and it is what a host's
+// over-voltage trip reads, so it must not wait on the rest.
+pub async fn pps_loop(resources: PpsResources, on_read: fn(&PpsReadings), get_setpoint: fn() -> PpsSetpoint, on_input_voltage: fn(f32))
 
 // io::ow_temp
 pub async fn ow_loop(resources: OnewireResources<'static>, on_temperatures: fn(&[(u64, f32)]))
