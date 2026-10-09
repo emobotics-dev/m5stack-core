@@ -77,15 +77,31 @@ pub struct Sk6812Driver {
 }
 
 impl Sk6812Driver {
-    /// Claim the RMT peripheral (TX channel 0) and drive `pin` as the LED data
-    /// line. Note: the RMT peripheral is taken whole here — it cannot also be
-    /// handed to the 1-Wire temperature driver in the same app.
+    /// Claim the WHOLE RMT peripheral (TX channel 0) and drive `pin` as the LED
+    /// data line.
+    ///
+    /// Convenience for an app that uses RMT for nothing else. If it also reads
+    /// DS18B20 sensors, use [`Self::with_channel`] and
+    /// [`crate::driver::ds18b20::Ds18b20Driver::with_channels`] with channels
+    /// from [`crate::board::rmt::RmtChannels`].
     pub fn new(rmt: RMT<'static>, pin: AnyPin<'static>) -> Result<Self, Sk6812Error> {
         let rmt = Rmt::new(rmt, Rate::from_mhz(80))
             .map_err(|_| Sk6812Error::Config)?
             .into_async();
-        let channel = rmt
-            .channel0
+        Self::with_channel(rmt.channel0, pin)
+    }
+
+    /// Drive `pin` as the LED data line using the given RMT TX channel.
+    ///
+    /// Leaves the rest of the peripheral free — which is the whole point: the
+    /// 1-Wire driver needs a TX and an RX channel of its own, and both drivers
+    /// used to take the peripheral by value, so a board could have temperature
+    /// sensing or light bars but not both.
+    pub fn with_channel(
+        tx: impl TxChannelCreator<'static, Async>,
+        pin: AnyPin<'static>,
+    ) -> Result<Self, Sk6812Error> {
+        let channel = tx
             .configure_tx(
                 &TxChannelConfig::default()
                     .with_clk_divider(1)

@@ -14,6 +14,7 @@ mod multicore;
 #[cfg(feature = "multicore")]
 pub use multicore::run_app_core;
 #[cfg(any(feature = "cores3", feature = "fire27"))]
+pub mod rmt;
 pub mod spi2;
 
 use esp_hal::{

@@ -25,7 +25,13 @@
 //! Datasheet: <https://www.analog.com/media/en/technical-documentation/data-sheets/DS18B20.pdf>
 use crate::driver::onewire::{Address, OneWire, Search, SearchError, crc8};
 use embassy_time::{Duration, Instant, Timer};
-use esp_hal::{gpio::AnyPin, peripherals::RMT, rmt::Rmt, time::Rate};
+use esp_hal::{
+    Async,
+    gpio::AnyPin,
+    peripherals::RMT,
+    rmt::{Rmt, RxChannelCreator, TxChannelCreator},
+    time::Rate,
+};
 use heapless::Vec;
 use thiserror_no_std::Error;
 
@@ -51,16 +57,37 @@ pub struct Ds18b20Driver {
 
 impl Ds18b20Driver {
     const MAX_SENSORS: usize = 16;
+    /// Claim the WHOLE RMT peripheral and drive `pin` as the 1-Wire bus.
+    ///
+    /// Convenience for an app that uses RMT for nothing else. If it also drives
+    /// the SK6812 bars, use [`Self::with_channels`] and
+    /// [`crate::driver::sk6812::Sk6812Driver::with_channel`] with channels from
+    /// [`crate::board::rmt::RmtChannels`] — both drivers used to take the
+    /// peripheral by value and both wanted channel 0, so having temperature
+    /// sensing meant having no LEDs.
     pub fn new(rmt: RMT<'static>, pin: AnyPin<'static>) -> Result<Self, Error> {
         let rmt = Rmt::new(rmt, Rate::from_mhz(80_u32))?.into_async();
         // ESP32: TX channel 0, RX channel 2
         // ESP32-S3: TX channels 0-3, RX channels 4-7
         #[cfg(feature = "fire27")]
-        let ow = OneWire::new(rmt.channel0, rmt.channel2, pin)?;
+        let r = Self::with_channels(rmt.channel0, rmt.channel2, pin);
         #[cfg(feature = "cores3")]
-        let ow = OneWire::new(rmt.channel0, rmt.channel4, pin)?;
+        let r = Self::with_channels(rmt.channel0, rmt.channel4, pin);
+        r
+    }
+
+    /// Drive `pin` as the 1-Wire bus using the given RMT channels.
+    ///
+    /// One TX and one RX channel, which leaves the rest of the peripheral for
+    /// other users — the point of the split. The bit timing is the RMT's, so
+    /// which channel it is does not matter to this driver.
+    pub fn with_channels(
+        tx: impl TxChannelCreator<'static, Async>,
+        rx: impl RxChannelCreator<'static, Async>,
+        pin: AnyPin<'static>,
+    ) -> Result<Self, Error> {
         Ok(Ds18b20Driver {
-            ow,
+            ow: OneWire::new(tx, rx, pin)?,
             addresses: Vec::new(),
         })
     }
