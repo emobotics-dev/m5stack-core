@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`driver::aes::Aes128`** — one 16-byte block under a 128-bit key, on the
+  accelerator. That is what short-message crypto is built from: a CTR
+  keystream for a single block is `encrypt_block(key, nonce)` and the caller
+  XORs. It replaces a software cipher that costs ~3.6 KiB of code on xtensa and
+  re-expands the key schedule per message.
+
 - **`SystemResources::aes`** hands out the AES accelerator, like `flash` and
   `lpwr`: it has no board wiring, and a consumer decrypting on a hot path wants
   it rather than a software cipher — on xtensa that is kilobytes of code plus a
