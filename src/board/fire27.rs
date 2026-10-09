@@ -114,6 +114,7 @@ impl Board {
         let tg0 = TimerGroup::new(peripherals.TIMG0);
         let tg1 = TimerGroup::new(peripherals.TIMG1);
         let system = SystemResources {
+            aes: peripherals.AES,
             sw_int: SoftwareInterrupts {
                 intr0: peripherals.FROM_CPU_INTR0,
                 intr1: peripherals.FROM_CPU_INTR1,

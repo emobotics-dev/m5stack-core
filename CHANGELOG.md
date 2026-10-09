@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`SystemResources::aes`** hands out the AES accelerator, like `flash` and
+  `lpwr`: it has no board wiring, and a consumer decrypting on a hot path wants
+  it rather than a software cipher — on xtensa that is kilobytes of code plus a
+  key schedule per message. esp-hal's driver does ECB/CBC/OFB/CTR; one
+  `encrypt` call is one 16-byte block.
+
 - **`board::rmt::RmtChannels`** splits the RMT once and names the channel each
   consumer gets. Both RMT drivers used to take `RMT<'static>` by value and both
   configured channel 0, so an application could have DS18B20 temperatures or
