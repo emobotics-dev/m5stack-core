@@ -6,7 +6,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`board::rmt::RmtChannels`** splits the RMT once and names the channel each
+  consumer gets. Both RMT drivers used to take `RMT<'static>` by value and both
+  configured channel 0, so an application could have DS18B20 temperatures or
+  SK6812 light bars and not both — on hardware with eight channels. Channel
+  assignment is per chip, because neither RX capability nor channel RAM is
+  uniform; the module docs carry the table.
+
 ### Changed
+
+- **Breaking: `Ds18b20Driver::with_channels` and `Sk6812Driver::with_channel`**
+  take channels from `RmtChannels` instead of the whole peripheral. The
+  by-value constructors stay for an application that drives nothing else.
+
+- **Breaking: `Sk6812Driver` is generic over its frame size**
+  (`Sk6812Driver::<{ codes_for(10) }>`, or the `Sk6812` alias for the default
+  16 LEDs), and `uniform_frame` builds a frame as a `const`. The frame is one
+  32-bit pulse code per bit — 968 B for ten LEDs — and a runtime frame must
+  survive the transmit `await`, so it lands in the caller's future and in
+  `.bss`. A fire27's whole main-task stack region has ~1.4 KiB of slack and its
+  link assert rejected it; a `const` frame sits in `.rodata` and costs no RAM.
+
+- **`Sk6812Driver::with_channel` claims a block count**, and the LED channel
+  claims four blocks on the ESP32 (`board::rmt::LED_BLOCKS`). A ten-LED frame
+  is 242 codes against 64 per block, and esp-hal refills a longer frame from
+  the threshold interrupt every ~40 us; in a firmware with LVGL, BLE and SPI
+  DMA that refill arrives late, and a late refill re-clocks what is still in
+  the block, which an SK6812 reads as colour — the strip lights but shows a
+  gradient down its length. Four blocks hold a whole frame. The RAM is inside
+  the peripheral, so it costs no DRAM.
 
 - **Breaking: `cores3::power_display_reset` no longer switches the backlight
   on, and `cores3::backlight_off` is now `cores3::set_backlight(i2c, on)`.**

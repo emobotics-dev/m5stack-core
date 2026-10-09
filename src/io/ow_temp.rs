@@ -1,9 +1,22 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use embassy_time::{Duration, Ticker};
-use esp_hal::{gpio::AnyPin, peripherals::RMT};
+use esp_hal::{Async, gpio::AnyPin, peripherals::RMT, rmt::ChannelCreator};
 
 use crate::driver::ds18b20::{Ds18b20Driver, Error};
 
+/// What [`ow_loop`] needs: something that becomes a driver.
+///
+/// Two shapes implement it, because the RMT has two possible owners. An app
+/// that drives nothing else with the RMT passes [`OnewireResources`] and the
+/// peripheral goes here whole; an app that also drives the SK6812 bars passes
+/// [`OnewireChannels`] from [`crate::board::rmt::RmtChannels`] and the two
+/// share the peripheral. Same loop either way — the choice is the board's and
+/// the application's, not this layer's.
+pub trait IntoOnewireDriver {
+    fn into_driver(self) -> Result<Ds18b20Driver, Error>;
+}
+
+/// The whole RMT peripheral plus the bus pin.
 pub struct OnewireResources<'a> {
     pub rmt: RMT<'a>,
     pub pin: AnyPin<'a>,
@@ -15,10 +28,30 @@ impl OnewireResources<'static> {
     }
 }
 
+impl IntoOnewireDriver for OnewireResources<'static> {
+    fn into_driver(self) -> Result<Ds18b20Driver, Error> {
+        OnewireResources::into_driver(self)
+    }
+}
+
+/// One TX and one RX channel plus the bus pin, leaving the rest of the RMT for
+/// another consumer.
+pub struct OnewireChannels {
+    pub tx: ChannelCreator<'static, Async, 0>,
+    pub rx: ChannelCreator<'static, Async, { crate::board::rmt::OW_RX }>,
+    pub pin: AnyPin<'static>,
+}
+
+impl IntoOnewireDriver for OnewireChannels {
+    fn into_driver(self) -> Result<Ds18b20Driver, Error> {
+        Ds18b20Driver::with_channels(self.tx, self.rx, self.pin)
+    }
+}
+
 const TEMP_LOOP_TIME_MS: u64 = 3000;
 
 /// 3s ticker, reads all sensors, calls on_temperatures with slice of (address, temp).
-pub async fn ow_loop(resources: OnewireResources<'static>, on_temperatures: fn(&[(u64, f32)])) {
+pub async fn ow_loop(resources: impl IntoOnewireDriver, on_temperatures: fn(&[(u64, f32)])) {
     let Ok(mut ow) = resources.into_driver() else {
         error!("failed to init OneWire bus - pull-up resistor present?");
         return;
