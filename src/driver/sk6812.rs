@@ -77,6 +77,58 @@ pub enum Sk6812Error {
     TooManyLeds,
 }
 
+/// A whole frame for `leds` LEDs of one colour, built at COMPILE TIME.
+///
+/// For an indicator the colours are known when the firmware is built, so there
+/// is nothing to generate at runtime:
+///
+/// ```ignore
+/// const CODES: usize = codes_for(10);
+/// static GREEN: [PulseCode; CODES] = uniform_frame(Rgb::new(0, 32, 0), 10);
+/// leds.write_frame(&GREEN).await?;
+/// ```
+///
+/// That puts the frame in `.rodata` and costs **no RAM**, which is the point:
+/// the RMT wants a 32-bit code per bit, so ten LEDs are 968 B, and a runtime
+/// frame has to survive the transmit `await` — landing in the caller's future
+/// and so in `.bss`. On a fire27 that is the region with ~1.4 KiB of total
+/// slack, and its link assert rejects it.
+///
+/// `CODES` must be at least [`codes_for`]`(leds)`. Any surplus stays an end
+/// marker, which the RMT stops at.
+pub const fn uniform_frame<const CODES: usize>(color: Rgb, leds: usize) -> [PulseCode; CODES] {
+    assert!(
+        CODES >= codes_for(leds),
+        "frame too small for that many LEDs"
+    );
+    let one = PulseCode::new(Level::High, T1H, Level::Low, T1L);
+    let zero = PulseCode::new(Level::High, T0H, Level::Low, T0L);
+    let mut frame = [PulseCode::end_marker(); CODES];
+    let bytes = [color.g, color.r, color.b]; // SK6812 wire order, MSB first
+    let mut i = 0;
+    let mut led = 0;
+    while led < leds {
+        let mut b = 0;
+        while b < 3 {
+            let mut bit = 0;
+            while bit < 8 {
+                frame[i] = if bytes[b] & (0x80 >> bit) != 0 {
+                    one
+                } else {
+                    zero
+                };
+                i += 1;
+                bit += 1;
+            }
+            b += 1;
+        }
+        led += 1;
+    }
+    // Reset/latch, then the end marker the RMT requires.
+    frame[i] = PulseCode::new(Level::Low, RESET_HALF, Level::Low, RESET_HALF);
+    frame
+}
+
 /// The driver at its default size, for callers that do not care.
 ///
 /// A const parameter's default does not take part in inference, so
