@@ -172,6 +172,15 @@ impl<const CODES: usize> Sk6812Driver<CODES> {
         Ok(())
     }
 
+    /// Transmit a frame built elsewhere — typically a `const` one from
+    /// [`uniform_frame`], living in flash.
+    ///
+    /// The only path that needs no frame storage in RAM.
+    pub async fn write_frame(&mut self, frame: &[PulseCode]) -> Result<(), Sk6812Error> {
+        self.channel.transmit(frame).await?;
+        Ok(())
+    }
+
     /// Convenience: set every LED in a strip of `len` to the same colour.
     pub async fn fill(&mut self, color: Rgb, len: usize) -> Result<(), Sk6812Error> {
         let len = len.min(MAX_LEDS);
