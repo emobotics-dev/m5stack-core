@@ -37,6 +37,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the block, which an SK6812 reads as colour — the strip lights but shows a
   gradient down its length. Four blocks hold a whole frame. The RAM is inside
   the peripheral, so it costs no DRAM.
+- **Breaking: `io::pps::pps_loop` takes a fourth callback, `on_input_voltage`,
+  and polls the input voltage every 100 ms** between the unchanged 500 ms full
+  cycles. That reading is a host's over-voltage protection input and it is one
+  4-byte register (~200 us of bus time at 400 kHz), so there is no reason for it
+  to wait on the five-register cycle and the setpoint write. Worst-case
+  detection latency on a fire27 measures 165 ms, against 500 ms+ before.
+
+  A failed fast read does **not** spend the consecutive-error budget: that
+  budget decides whether the module is reachable at all, and a bus hiccup must
+  not retire the task. Misses are counted and the delta is reported by the next
+  full cycle at `warn!`, which is a level a consumer sees without opting in —
+  a `debug!` here would make "no misses" indistinguishable from a dead channel.
+  Measured on a fire27 bench: 4 isolated misses in ~900 fast polls.
+
+  Each fast read is bounded by its own 100 ms slot rather than a multiple of
+  it: a single-register read is ~200 us of bus time, and a longer deadline
+  would let one stuck read outlast a consumer's staleness window by itself.
 
 - **Breaking: `cores3::power_display_reset` no longer switches the backlight
   on, and `cores3::backlight_off` is now `cores3::set_backlight(i2c, on)`.**

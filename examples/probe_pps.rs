@@ -21,6 +21,12 @@ use m5stack_core::io::pps::{PpsReadings, PpsResources, PpsSetpoint, pps_loop};
 
 m5stack_core::app_desc!();
 
+/// The fast poll's only consumer here: print it, so the example shows the
+/// cadence difference between the protection input and the full cycle.
+fn on_input_voltage(v: f32) {
+    log::info!("Vin {:.3} V", v);
+}
+
 fn on_read(r: &PpsReadings) {
     log::info!(
         "PPS out={:.3} V {:.3} A  in={:.3} V  temp={:.1} C  mode={:?}  rejected={}",
@@ -50,7 +56,13 @@ async fn main(spawner: Spawner) {
     log::info!("probe_pps: driving pps_loop at 0x35 (no module needed)");
 
     // Awaited, not spawned: the return is the observation.
-    pps_loop(PpsResources { i2c }, on_read, get_setpoint).await;
+    pps_loop(
+        PpsResources { i2c },
+        on_read,
+        get_setpoint,
+        on_input_voltage,
+    )
+    .await;
 
     log::info!("probe_pps: pps_loop returned - task stopped itself, as designed");
 

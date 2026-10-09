@@ -29,6 +29,24 @@ pub struct PpsResources {
 
 const PPS_LOOP_TIME_MS: u64 = 500;
 
+/// Input-voltage-only poll period.
+///
+/// That reading is the host's over-voltage protection input and it is ONE
+/// 4-byte register (`0x14 PSU_VIN_READBACK`), about 200 us of bus time at
+/// 400 kHz. The full cycle reads five registers and writes any pending
+/// setpoint, which is why it stays at [`PPS_LOOP_TIME_MS`] — but there is no
+/// reason for the protection input to wait on it.
+///
+/// What sets the number is detection latency. A bus running away (a BMS
+/// disconnect, a blown fuse between alternator and battery) has to be caught
+/// before the hardware layers act, and those are a fuse in seconds and a TVS
+/// clamp in tens of seconds; 100 ms leaves an order of magnitude.
+const PPS_FAST_POLL_MS: u64 = 100;
+
+/// Full cycles are this many fast ticks apart, so the setpoint cadence stays
+/// exactly [`PPS_LOOP_TIME_MS`].
+const FAST_TICKS_PER_FULL: u32 = (PPS_LOOP_TIME_MS / PPS_FAST_POLL_MS) as u32;
+
 /// The first read can legitimately miss: nothing sequences our first
 /// transaction against the module's own power-up.
 const PROBE_ATTEMPTS: u32 = 3;
@@ -95,6 +113,7 @@ pub async fn pps_loop(
     resources: PpsResources,
     on_read: fn(&PpsReadings),
     get_setpoint: fn() -> PpsSetpoint,
+    on_input_voltage: fn(f32),
 ) {
     let mut pps = PpsDriver::new(resources.i2c, 0x35);
     pps.enable(false).await.ok();
@@ -120,11 +139,52 @@ pub async fn pps_loop(
         }
     }
 
-    let mut ticker = Ticker::every(Duration::from_millis(PPS_LOOP_TIME_MS));
+    let mut ticker = Ticker::every(Duration::from_millis(PPS_FAST_POLL_MS));
     let mut error_count = 0;
     let mut rejected: u32 = 0;
+    let mut tick: u32 = 0;
+    // Fast-read misses, COUNTED rather than logged per occurrence: a `debug!`
+    // here is invisible unless the consumer happens to enable this module's
+    // directive, and "no misses" from a channel nobody listens to reads
+    // exactly like a healthy bus. The full cycle reports the delta at `warn!`,
+    // so a miss is observable by default and a storm is still one line per
+    // 500 ms.
+    let mut fast_misses: u32 = 0;
+    let mut fast_misses_reported: u32 = 0;
     loop {
         let loop_start = Instant::now();
+        // Between full cycles, read the protection input on its own.
+        tick = tick.wrapping_add(1);
+        if tick % FAST_TICKS_PER_FULL != 0 {
+            // One period, not a multiple of it: a single-register read is
+            // ~200 us of bus time, so a read that cannot finish inside its own
+            // slot has already missed it, and a longer deadline would let ONE
+            // stuck read outlast a consumer's staleness window by itself.
+            match with_timeout(
+                Duration::from_millis(PPS_FAST_POLL_MS),
+                pps.get_input_voltage(),
+            )
+            .await
+            {
+                Ok(Ok(v)) => on_input_voltage(v),
+                // A miss here does NOT spend the error budget: the full cycle
+                // decides whether the module is reachable, and the host's own
+                // staleness window decides when a gap in this reading matters.
+                // Spending it here would let a bus hiccup retire the task.
+                Ok(Err(_)) | Err(_) => fast_misses = fast_misses.saturating_add(1),
+            }
+            ticker.next().await;
+            continue;
+        }
+        if fast_misses != fast_misses_reported {
+            warn!(
+                "PPS fast read missed {} of the last {} ({} total)",
+                fast_misses - fast_misses_reported,
+                FAST_TICKS_PER_FULL - 1,
+                fast_misses
+            );
+            fast_misses_reported = fast_misses;
+        }
         let timeout_result = with_timeout(
             Duration::from_millis(PPS_LOOP_TIME_MS * 3),
             poll_pps(&mut pps, on_read, get_setpoint, rejected),
