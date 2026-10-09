@@ -156,8 +156,12 @@ pub async fn pps_loop(
         // Between full cycles, read the protection input on its own.
         tick = tick.wrapping_add(1);
         if tick % FAST_TICKS_PER_FULL != 0 {
+            // One period, not a multiple of it: a single-register read is
+            // ~200 us of bus time, so a read that cannot finish inside its own
+            // slot has already missed it, and a longer deadline would let ONE
+            // stuck read outlast a consumer's staleness window by itself.
             match with_timeout(
-                Duration::from_millis(PPS_FAST_POLL_MS * 3),
+                Duration::from_millis(PPS_FAST_POLL_MS),
                 pps.get_input_voltage(),
             )
             .await

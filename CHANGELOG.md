@@ -51,6 +51,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a `debug!` here would make "no misses" indistinguishable from a dead channel.
   Measured on a fire27 bench: 4 isolated misses in ~900 fast polls.
 
+  Each fast read is bounded by its own 100 ms slot rather than a multiple of
+  it: a single-register read is ~200 us of bus time, and a longer deadline
+  would let one stuck read outlast a consumer's staleness window by itself.
+
 - **Breaking: `cores3::power_display_reset` no longer switches the backlight
   on, and `cores3::backlight_off` is now `cores3::set_backlight(i2c, on)`.**
   The bring-up lit DLDO1 before the display was initialised, and the ILI9342C

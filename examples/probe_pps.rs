@@ -56,7 +56,13 @@ async fn main(spawner: Spawner) {
     log::info!("probe_pps: driving pps_loop at 0x35 (no module needed)");
 
     // Awaited, not spawned: the return is the observation.
-    pps_loop(PpsResources { i2c }, on_read, get_setpoint, on_input_voltage).await;
+    pps_loop(
+        PpsResources { i2c },
+        on_read,
+        get_setpoint,
+        on_input_voltage,
+    )
+    .await;
 
     log::info!("probe_pps: pps_loop returned - task stopped itself, as designed");
 
