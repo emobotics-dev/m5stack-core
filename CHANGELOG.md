@@ -8,6 +8,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A disconnected DS18B20 now reads as absent, and a reconnected one comes
+  back by itself.** Three holes made it read as *stuck at its last value*:
+  the presence pulse before `Convert T` was taken and ignored, the cached ROM
+  addresses were never dropped, and an all-zero scratchpad **passes** the
+  CRC — `crc8` of eight 0x00 bytes is 0x00 — so a bus held low decoded as a
+  plausible 0 degC rather than a fault. Now: no presence pulse clears the
+  cache and returns nothing (consumers see an empty slice, so the field goes
+  NaN), a cycle where fewer sensors answer than are cached re-enumerates on
+  the next one, and a scratchpad of all 0x00 or all 0xFF is
+  `ScratchpadNotAnswered`. Measured on fire27: NaN for the whole disconnect,
+  rediscovered and reading 22.81 degC within two cycles of plugging back in.
+
+- **The power mode is re-read every cycle**, not only at a scan, so a sensor
+  rewired between two and three wires is followed. The stale direction was
+  silently wrong: polling a parasite device returns at once and yields a stale
+  reading with a valid CRC.
+
 - **A 1-Wire bus error no longer kills `io::ow_temp::ow_loop`.** It logged one
   line and returned, so a single bad read at boot silenced temperatures for the
   whole power cycle — and a bus error is usually about the wiring (a pin

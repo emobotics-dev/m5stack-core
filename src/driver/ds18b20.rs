@@ -43,6 +43,8 @@ pub enum Error {
     ConversionTimeout,
     #[error("DS18B20 scratchpad failed its CRC-8 check")]
     ScratchpadCrcMismatch,
+    #[error("DS18B20 scratchpad read back all 0x00 or all 0xFF -- nobody answered")]
+    ScratchpadNotAnswered,
     #[error("1-Wire bus error: {0}")]
     OneWireError(#[from] crate::driver::onewire::Error),
     #[error("more sensors connected than the driver supports")]
@@ -163,6 +165,29 @@ impl Ds18b20Driver {
             self.rescan().await?;
         }
 
+        // Presence FIRST, and acted on: a reset with nobody answering means
+        // the bus is empty, whatever is cached. Forgetting the addresses makes
+        // the caller see an empty result -- so a pulled sensor reads as absent
+        // rather than keeping its last value -- and makes the next cycle
+        // enumerate, so plugging it back in brings it back by itself.
+        if !self.ow.reset().await? {
+            if !self.addresses.is_empty() {
+                warn!(
+                    "1-Wire: no presence pulse, dropping {} cached sensor(s)",
+                    self.addresses.len()
+                );
+                self.addresses.clear();
+            }
+            return Ok(Vec::new().into_iter());
+        }
+
+        // Re-read how the bus is powered on every cycle, not just at a scan:
+        // a sensor rewired from three wires to two (or back) would otherwise
+        // keep the stale mode, and one direction is silently wrong -- polling
+        // a parasite device returns at once and yields a stale reading with a
+        // VALID CRC.
+        self.parasitic = self.bus_is_parasitic().await?;
+
         trace!("Broadcasting a measure temperature command to all attached sensors");
         self.ow.reset().await?;
         for cmd in [0xCC, 0x44] {
@@ -188,6 +213,18 @@ impl Ds18b20Driver {
                 }
                 Err(e) => warn!("sensor {} lost: {:?}", address, e),
             }
+        }
+        // Fewer answers than cached means the bus changed under us. Drop the
+        // cache so the next cycle enumerates: that is what lets a sensor
+        // re-appear after it is plugged back in, and it keeps the cached set
+        // from describing a bus that no longer exists.
+        if temperatures.len() < self.addresses.len() {
+            warn!(
+                "1-Wire: {} of {} sensors answered, re-enumerating next cycle",
+                temperatures.len(),
+                self.addresses.len()
+            );
+            self.addresses.clear();
         }
         Ok(temperatures.into_iter())
     }
@@ -240,6 +277,14 @@ impl Ds18b20Driver {
         for byte in scratch.iter_mut() {
             // Propagates as `OneWireError`, preserving the underlying bus error.
             *byte = self.ow.exchange_byte(0xFF).await?;
+        }
+        // An all-zero scratchpad PASSES the CRC -- crc8 of eight 0x00 bytes is
+        // 0x00 -- and decodes as a perfectly plausible 0 degC. A bus held low
+        // therefore reads as data rather than as a fault, which is worse than
+        // an error. All-0xFF (a released bus) fails the CRC anyway, but reject
+        // it here too so the error says what happened.
+        if scratch.iter().all(|&b| b == 0x00) || scratch.iter().all(|&b| b == 0xFF) {
+            return Err(Error::ScratchpadNotAnswered);
         }
         // Byte 8 is a CRC-8 over bytes 0..8; reject a corrupt read.
         if crc8(&scratch[..8]) != scratch[8] {
