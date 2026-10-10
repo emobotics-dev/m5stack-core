@@ -51,6 +51,9 @@ pub enum Error {
 
 pub struct Ds18b20Driver {
     ow: OneWire<'static>,
+    /// Whether ANY device on the bus is parasite-powered, as the bus itself
+    /// reports it (`0xB4`). Re-established by [`Self::rescan`].
+    parasitic: bool,
     /// ROM addresses discovered by the last scan, reused across reads.
     addresses: Vec<Address, { Self::MAX_SENSORS }>,
 }
@@ -89,6 +92,7 @@ impl Ds18b20Driver {
         Ok(Ds18b20Driver {
             ow: OneWire::new(tx, rx, pin)?,
             addresses: Vec::new(),
+            parasitic: false,
         })
     }
 
@@ -100,6 +104,15 @@ impl Ds18b20Driver {
     /// reads — avoiding a 64-step ROM search on every cycle (which otherwise
     /// dominates the RMT round-trips and task wakeups, the main cost here since
     /// the RMT does the bit timing in hardware).
+    /// Drop the cached ROM addresses, so the next read enumerates again.
+    ///
+    /// For a caller recovering from a bus error: the cache (and the power mode
+    /// that came with it) describes a bus that was working, and after a fault
+    /// neither can be assumed.
+    pub fn forget_addresses(&mut self) {
+        self.addresses.clear();
+    }
+
     pub async fn rescan(&mut self) -> Result<(), Error> {
         self.addresses.clear();
         let mut search = Search::new();
@@ -118,7 +131,29 @@ impl Ds18b20Driver {
                 Err(SearchError::BusError(e)) => return Err(e.into()),
             }
         }
+        self.parasitic = self.bus_is_parasitic().await?;
+        if self.parasitic {
+            info!("1-Wire: parasite-powered device present, conversions will hold the bus high");
+        }
         Ok(())
+    }
+
+    /// Ask the bus how it is powered: Read Power Supply (`0xB4`) after a Skip
+    /// ROM, where **any** parasite-powered device pulls the following read slot
+    /// low. The answer is deliberately bus-wide and conservative: a strong
+    /// pull-up does no harm to an externally-powered device, so a mixed bus is
+    /// treated as parasitic.
+    async fn bus_is_parasitic(&mut self) -> Result<bool, Error> {
+        if self.addresses.is_empty() {
+            return Ok(false);
+        }
+        self.ow.reset().await?;
+        for cmd in [0xCC, 0xB4] {
+            self.ow.send_byte(cmd).await?;
+        }
+        let mut bit = [false; 1];
+        self.ow.exchange_bits(&[true], &mut bit).await?;
+        Ok(!bit[0])
     }
 
     pub async fn read_all_temperatures(
@@ -157,13 +192,27 @@ impl Ds18b20Driver {
         Ok(temperatures.into_iter())
     }
 
-    /// Poll the bus until the in-progress temperature conversion completes.
+    /// Worst-case conversion time: 12-bit resolution, the reset default.
+    const CONVERSION_TIME: Duration = Duration::from_millis(750);
+
+    /// Wait for the in-progress conversion, however the bus is powered.
     ///
-    /// An externally-powered DS18B20 holds the bus low while converting and
-    /// releases it (a read slot returns 1) when finished. Returns
-    /// [`Error::ConversionTimeout`] if the 12-bit worst case (750 ms, plus
-    /// margin) elapses without completion.
+    /// Externally powered: poll. The device holds the bus low while converting
+    /// and releases it (a read slot returns 1) when done, so this finishes as
+    /// soon as the slowest sensor does and reports
+    /// [`Error::ConversionTimeout`] if none ever does.
+    ///
+    /// Parasite-powered: do not poll — the device cannot answer a read slot
+    /// while converting and the datasheet forbids asking. Feed it instead
+    /// ([`OneWire::strong_pull_up`]) for the full conversion time. The cost is
+    /// that a dead sensor can no longer be detected here; it surfaces one step
+    /// later as a scratchpad read with a bad CRC, which makes that check
+    /// load-bearing on a parasitic bus.
     async fn wait_conversion_complete(&mut self) -> Result<(), Error> {
+        if self.parasitic {
+            self.ow.strong_pull_up(Self::CONVERSION_TIME).await?;
+            return Ok(());
+        }
         let start = Instant::now();
         loop {
             let mut bit = [false; 1];

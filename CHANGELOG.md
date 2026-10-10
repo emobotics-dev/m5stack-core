@@ -8,6 +8,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Parasite-powered (two-wire) DS18B20 sensors work on the same code path.**
+  The bus is asked how it is powered — Read Power Supply (`0xB4`) after a Skip
+  ROM, re-established at every `rescan` — so nothing has to be configured and
+  a wrongly-wired sensor cannot be mis-declared. Externally powered keeps the
+  fast poll of the read slot; parasitic cannot answer one during conversion
+  (and the datasheet forbids asking), so the bus is held HIGH for the full
+  750 ms instead, which feeds the device from the data line.
+
+  `OneWire::strong_pull_up` does that with the RMT itself: the channel's idle
+  output is driven, which the TX inverter turns into a high pad. No pad handle
+  and no `unsafe` — see the note in `OneWire::new` for why the obvious
+  alternative (stealing the pin to reconfigure it) is not available.
+
+  Mixed buses take the conservative answer: any parasite device makes the whole
+  bus parasitic, which does no harm to an externally-powered one. The cost of
+  the parasitic path is that a dead sensor is no longer detectable at the wait
+  — it surfaces one step later as a scratchpad CRC failure, which makes that
+  check load-bearing there. Verified on a fire27 with a two-wire DS18B20 on
+  Grove B: detected, 21.94 degC read repeatedly.
+
 - **`driver::aes::Aes128`** — one 16-byte block under a 128-bit key, on the
   accelerator. That is what short-message crypto is built from: a CTR
   keystream for a single block is `encrypt_block(key, nonce)` and the caller
