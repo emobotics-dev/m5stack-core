@@ -43,6 +43,8 @@ pub enum Error {
     ConversionTimeout,
     #[error("DS18B20 scratchpad failed its CRC-8 check")]
     ScratchpadCrcMismatch,
+    #[error("DS18B20 scratchpad read back all 0x00 or all 0xFF -- nobody answered")]
+    ScratchpadNotAnswered,
     #[error("1-Wire bus error: {0}")]
     OneWireError(#[from] crate::driver::onewire::Error),
     #[error("more sensors connected than the driver supports")]
@@ -51,6 +53,9 @@ pub enum Error {
 
 pub struct Ds18b20Driver {
     ow: OneWire<'static>,
+    /// Whether ANY device on the bus is parasite-powered, as the bus itself
+    /// reports it (`0xB4`). Re-established by [`Self::rescan`].
+    parasitic: bool,
     /// ROM addresses discovered by the last scan, reused across reads.
     addresses: Vec<Address, { Self::MAX_SENSORS }>,
 }
@@ -89,6 +94,7 @@ impl Ds18b20Driver {
         Ok(Ds18b20Driver {
             ow: OneWire::new(tx, rx, pin)?,
             addresses: Vec::new(),
+            parasitic: false,
         })
     }
 
@@ -100,6 +106,15 @@ impl Ds18b20Driver {
     /// reads — avoiding a 64-step ROM search on every cycle (which otherwise
     /// dominates the RMT round-trips and task wakeups, the main cost here since
     /// the RMT does the bit timing in hardware).
+    /// Drop the cached ROM addresses, so the next read enumerates again.
+    ///
+    /// For a caller recovering from a bus error: the cache (and the power mode
+    /// that came with it) describes a bus that was working, and after a fault
+    /// neither can be assumed.
+    pub fn forget_addresses(&mut self) {
+        self.addresses.clear();
+    }
+
     pub async fn rescan(&mut self) -> Result<(), Error> {
         self.addresses.clear();
         let mut search = Search::new();
@@ -118,7 +133,29 @@ impl Ds18b20Driver {
                 Err(SearchError::BusError(e)) => return Err(e.into()),
             }
         }
+        self.parasitic = self.bus_is_parasitic().await?;
+        if self.parasitic {
+            info!("1-Wire: parasite-powered device present, conversions will hold the bus high");
+        }
         Ok(())
+    }
+
+    /// Ask the bus how it is powered: Read Power Supply (`0xB4`) after a Skip
+    /// ROM, where **any** parasite-powered device pulls the following read slot
+    /// low. The answer is deliberately bus-wide and conservative: a strong
+    /// pull-up does no harm to an externally-powered device, so a mixed bus is
+    /// treated as parasitic.
+    async fn bus_is_parasitic(&mut self) -> Result<bool, Error> {
+        if self.addresses.is_empty() {
+            return Ok(false);
+        }
+        self.ow.reset().await?;
+        for cmd in [0xCC, 0xB4] {
+            self.ow.send_byte(cmd).await?;
+        }
+        let mut bit = [false; 1];
+        self.ow.exchange_bits(&[true], &mut bit).await?;
+        Ok(!bit[0])
     }
 
     pub async fn read_all_temperatures(
@@ -127,6 +164,29 @@ impl Ds18b20Driver {
         if self.addresses.is_empty() {
             self.rescan().await?;
         }
+
+        // Presence FIRST, and acted on: a reset with nobody answering means
+        // the bus is empty, whatever is cached. Forgetting the addresses makes
+        // the caller see an empty result -- so a pulled sensor reads as absent
+        // rather than keeping its last value -- and makes the next cycle
+        // enumerate, so plugging it back in brings it back by itself.
+        if !self.ow.reset().await? {
+            if !self.addresses.is_empty() {
+                warn!(
+                    "1-Wire: no presence pulse, dropping {} cached sensor(s)",
+                    self.addresses.len()
+                );
+                self.addresses.clear();
+            }
+            return Ok(Vec::new().into_iter());
+        }
+
+        // Re-read how the bus is powered on every cycle, not just at a scan:
+        // a sensor rewired from three wires to two (or back) would otherwise
+        // keep the stale mode, and one direction is silently wrong -- polling
+        // a parasite device returns at once and yields a stale reading with a
+        // VALID CRC.
+        self.parasitic = self.bus_is_parasitic().await?;
 
         trace!("Broadcasting a measure temperature command to all attached sensors");
         self.ow.reset().await?;
@@ -154,16 +214,42 @@ impl Ds18b20Driver {
                 Err(e) => warn!("sensor {} lost: {:?}", address, e),
             }
         }
+        // Fewer answers than cached means the bus changed under us. Drop the
+        // cache so the next cycle enumerates: that is what lets a sensor
+        // re-appear after it is plugged back in, and it keeps the cached set
+        // from describing a bus that no longer exists.
+        if temperatures.len() < self.addresses.len() {
+            warn!(
+                "1-Wire: {} of {} sensors answered, re-enumerating next cycle",
+                temperatures.len(),
+                self.addresses.len()
+            );
+            self.addresses.clear();
+        }
         Ok(temperatures.into_iter())
     }
 
-    /// Poll the bus until the in-progress temperature conversion completes.
+    /// Worst-case conversion time: 12-bit resolution, the reset default.
+    const CONVERSION_TIME: Duration = Duration::from_millis(750);
+
+    /// Wait for the in-progress conversion, however the bus is powered.
     ///
-    /// An externally-powered DS18B20 holds the bus low while converting and
-    /// releases it (a read slot returns 1) when finished. Returns
-    /// [`Error::ConversionTimeout`] if the 12-bit worst case (750 ms, plus
-    /// margin) elapses without completion.
+    /// Externally powered: poll. The device holds the bus low while converting
+    /// and releases it (a read slot returns 1) when done, so this finishes as
+    /// soon as the slowest sensor does and reports
+    /// [`Error::ConversionTimeout`] if none ever does.
+    ///
+    /// Parasite-powered: do not poll — the device cannot answer a read slot
+    /// while converting and the datasheet forbids asking. Feed it instead
+    /// ([`OneWire::strong_pull_up`]) for the full conversion time. The cost is
+    /// that a dead sensor can no longer be detected here; it surfaces one step
+    /// later as a scratchpad read with a bad CRC, which makes that check
+    /// load-bearing on a parasitic bus.
     async fn wait_conversion_complete(&mut self) -> Result<(), Error> {
+        if self.parasitic {
+            self.ow.strong_pull_up(Self::CONVERSION_TIME).await?;
+            return Ok(());
+        }
         let start = Instant::now();
         loop {
             let mut bit = [false; 1];
@@ -191,6 +277,14 @@ impl Ds18b20Driver {
         for byte in scratch.iter_mut() {
             // Propagates as `OneWireError`, preserving the underlying bus error.
             *byte = self.ow.exchange_byte(0xFF).await?;
+        }
+        // An all-zero scratchpad PASSES the CRC -- crc8 of eight 0x00 bytes is
+        // 0x00 -- and decodes as a perfectly plausible 0 degC. A bus held low
+        // therefore reads as data rather than as a fault, which is worse than
+        // an error. All-0xFF (a released bus) fails the CRC anyway, but reject
+        // it here too so the error says what happened.
+        if scratch.iter().all(|&b| b == 0x00) || scratch.iter().all(|&b| b == 0xFF) {
+            return Err(Error::ScratchpadNotAnswered);
         }
         // Byte 8 is a CRC-8 over bytes 0..8; reject a corrupt read.
         if crc8(&scratch[..8]) != scratch[8] {

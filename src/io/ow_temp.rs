@@ -60,19 +60,46 @@ pub async fn ow_loop(resources: impl IntoOnewireDriver, on_temperatures: fn(&[(u
     let mut ticker = Ticker::every(Duration::from_millis(TEMP_LOOP_TIME_MS));
     loop {
         debug!("reading temperatures");
-        let Ok(temperatures) = ow.read_all_temperatures().await else {
-            error!("Error while accessing OneWire bus, terminating task");
-            return;
-        };
-
+        // Collected inside the arm, so the read's borrow of `ow` ends before
+        // the error path touches it again.
         let mut buf: heapless::Vec<(u64, f32), 2> = heapless::Vec::new();
-        for (addr, temp) in temperatures {
-            debug!("temperature of {}C from sensor 0x{:x}", temp, addr.0);
-            if buf.push((addr.0, temp)).is_err() {
-                warn!("more than 2 sensors, ignoring extras");
-                break;
+        // The read's borrow of `ow` has to end before the error path can touch
+        // it again, so the outcome is reduced to an owned `Option<Error>` here
+        // rather than handled inside the match.
+        let failure = match ow.read_all_temperatures().await {
+            Ok(temperatures) => {
+                for (addr, temp) in temperatures {
+                    debug!("temperature of {}C from sensor 0x{:x}", temp, addr.0);
+                    if buf.push((addr.0, temp)).is_err() {
+                        warn!("more than 2 sensors, ignoring extras");
+                        break;
+                    }
+                }
+                None
             }
+            Err(e) => Some(e),
+        };
+        if let Some(e) = failure {
+            // Log and keep going, rather than terminating. A bus error is
+            // usually about the WIRING -- a pin swapped, a sensor shorting
+            // the line, a connector unplugged -- and returning here meant
+            // one bad read at boot silenced temperatures for the whole
+            // power cycle, with a single line to say why. The error names
+            // the failure (no presence pulse, a line that never released,
+            // a CRC fault) and repeats every cycle while it persists, so
+            // plugging a sensor in recovers by itself.
+            error!(
+                "OneWire bus error, retrying in {} ms: {:?}",
+                TEMP_LOOP_TIME_MS, e
+            );
+            // The cached addresses, and the power mode found with them,
+            // described a bus that was working; after a fault neither can
+            // be assumed.
+            ow.forget_addresses();
         }
+        // An empty slice on a failed read is the point: the consumer clears its
+        // fields, so a lost sensor reads as absent rather than as its last
+        // value held for ever.
         on_temperatures(buf.as_slice());
         ticker.next().await;
     }

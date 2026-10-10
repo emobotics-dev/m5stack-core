@@ -6,7 +6,57 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **A disconnected DS18B20 now reads as absent, and a reconnected one comes
+  back by itself.** Three holes made it read as *stuck at its last value*:
+  the presence pulse before `Convert T` was taken and ignored, the cached ROM
+  addresses were never dropped, and an all-zero scratchpad **passes** the
+  CRC — `crc8` of eight 0x00 bytes is 0x00 — so a bus held low decoded as a
+  plausible 0 degC rather than a fault. Now: no presence pulse clears the
+  cache and returns nothing (consumers see an empty slice, so the field goes
+  NaN), a cycle where fewer sensors answer than are cached re-enumerates on
+  the next one, and a scratchpad of all 0x00 or all 0xFF is
+  `ScratchpadNotAnswered`. Measured on fire27: NaN for the whole disconnect,
+  rediscovered and reading 22.81 degC within two cycles of plugging back in.
+
+- **The power mode is re-read every cycle**, not only at a scan, so a sensor
+  rewired between two and three wires is followed. The stale direction was
+  silently wrong: polling a parasite device returns at once and yields a stale
+  reading with a valid CRC.
+
+- **A 1-Wire bus error no longer kills `io::ow_temp::ow_loop`.** It logged one
+  line and returned, so a single bad read at boot silenced temperatures for the
+  whole power cycle — and a bus error is usually about the wiring (a pin
+  swapped, a sensor shorting the line, a connector unplugged), which is exactly
+  the case that recovers by itself. The error is now named (`InputNotHigh`, a
+  line that never released, a CRC fault — previously all of them read
+  "OneWire bus error"), repeats each cycle while it persists, and the cached
+  addresses plus the power mode found with them are dropped, since both
+  described a bus that was working. Consumers get an empty slice, so a lost
+  sensor reads as absent rather than holding its last value for ever.
+
 ### Added
+
+- **Parasite-powered (two-wire) DS18B20 sensors work on the same code path.**
+  The bus is asked how it is powered — Read Power Supply (`0xB4`) after a Skip
+  ROM, re-established at every `rescan` — so nothing has to be configured and
+  a wrongly-wired sensor cannot be mis-declared. Externally powered keeps the
+  fast poll of the read slot; parasitic cannot answer one during conversion
+  (and the datasheet forbids asking), so the bus is held HIGH for the full
+  750 ms instead, which feeds the device from the data line.
+
+  `OneWire::strong_pull_up` does that with the RMT itself: the channel's idle
+  output is driven, which the TX inverter turns into a high pad. No pad handle
+  and no `unsafe` — see the note in `OneWire::new` for why the obvious
+  alternative (stealing the pin to reconfigure it) is not available.
+
+  Mixed buses take the conservative answer: any parasite device makes the whole
+  bus parasitic, which does no harm to an externally-powered one. The cost of
+  the parasitic path is that a dead sensor is no longer detectable at the wait
+  — it surfaces one step later as a scratchpad CRC failure, which makes that
+  check load-bearing there. Verified on a fire27 with a two-wire DS18B20 on
+  Grove B: detected, 21.94 degC read repeatedly.
 
 - **`driver::aes::Aes128`** — one 16-byte block under a 128-bit key, on the
   accelerator. That is what short-message crypto is built from: a CTR

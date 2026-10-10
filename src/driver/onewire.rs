@@ -50,6 +50,14 @@ pub struct OneWire<'a> {
 }
 
 impl<'a> OneWire<'a> {
+    /// The TX channel's resting configuration. One definition, because
+    /// [`Self::strong_pull_up`] has to restore it.
+    fn tx_config() -> TxChannelConfig {
+        TxChannelConfig::default()
+            .with_clk_divider(RMT_CLK_DIVIDER)
+            .with_carrier_modulation(false)
+    }
+
     /// Create a 1-Wire master driving `pin` (open-drain, pull-up) using the
     /// supplied RMT TX and RX channel creators.
     pub fn new<Txc: TxChannelCreator<'a, Async>, Rxc: RxChannelCreator<'a, Async>, P: Pin + 'a>(
@@ -62,9 +70,7 @@ impl<'a> OneWire<'a> {
             .with_idle_threshold(RX_IDLE_THRESHOLD)
             .with_filter_threshold(RX_FILTER_THRESHOLD)
             .with_carrier_modulation(false);
-        let tx_config = TxChannelConfig::default()
-            .with_clk_divider(RMT_CLK_DIVIDER)
-            .with_carrier_modulation(false);
+        let tx_config = Self::tx_config();
 
         // Open-drain with an internal pull-up: a 1-Wire master only ever drives
         // the bus low or releases it. An external 4.7 kΩ pull-up is still
@@ -92,11 +98,50 @@ impl<'a> OneWire<'a> {
             .configure_rx(&rx_config)?
             .with_pin(input.clone().with_input_inverter(true));
 
+        // NOTE: `with_pin` applies `OutputConfig::default()` -- push-pull,
+        // 20 mA, no pull -- AFTER the config above, and `Flex::split` does not
+        // freeze the signals, so the open-drain pad set up here does not
+        // survive. Left alone deliberately: this is the configuration the bus
+        // has always run on and it works. "Fixing" it needs a handle to a pad
+        // the channels now own, and taking one anyway (`AnyPin::steal`) wedged
+        // the APP-core executor -- three owners of one pad, and the stolen
+        // handle's `Drop` restores the pin out from under the RMT.
         Ok(OneWire { rx, tx, input })
     }
 }
 
 impl<'a> OneWire<'a> {
+    /// Hold the bus HIGH for `duration`, then release it.
+    ///
+    /// This is the parasite-power path. A device whose Vdd is tied to GND draws
+    /// its conversion current -- up to 1.5 mA -- from the data line, and a
+    /// 4.7 kOhm pull-up cannot supply that: it sources 0.7 mA at 3.3 V, so the
+    /// line sags and the device's internal cap cannot carry the conversion. The
+    /// pad sources tens of mA instead, so no external strong pull-up is needed.
+    ///
+    /// Mechanically: the RMT is told to drive its idle output (which the TX
+    /// inverter turns into a HIGH pad), and the pad is switched to push-pull so
+    /// that "high" is driven rather than released. Both are undone afterwards.
+    ///
+    /// The bus MUST NOT be touched while this runs: a parasite device cannot
+    /// answer a read slot during its conversion, and the datasheet forbids
+    /// trying.
+    pub async fn strong_pull_up(&mut self, duration: Duration) -> Result<(), Error> {
+        // The pad is push-pull (see `new`), so the RMT driving its idle output
+        // low -- which the TX inverter turns into a HIGH pad -- is the strong
+        // pull-up. No pad handle, no second owner, no `unsafe`: the channel
+        // reconfigures itself and hands the bus back the same way.
+        let idle_high = Self::tx_config()
+            .with_idle_output(true)
+            .with_idle_output_level(Level::Low);
+        self.tx.apply_config(&idle_high)?;
+
+        Timer::after(duration).await;
+
+        self.tx.apply_config(&Self::tx_config())?;
+        Ok(())
+    }
+
     /// Issue a 1-Wire reset pulse and return `true` if at least one device
     /// responded with a presence pulse.
     pub async fn reset(&mut self) -> Result<bool, Error> {
