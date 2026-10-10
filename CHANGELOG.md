@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **A 1-Wire bus error no longer kills `io::ow_temp::ow_loop`.** It logged one
+  line and returned, so a single bad read at boot silenced temperatures for the
+  whole power cycle — and a bus error is usually about the wiring (a pin
+  swapped, a sensor shorting the line, a connector unplugged), which is exactly
+  the case that recovers by itself. The error is now named (`InputNotHigh`, a
+  line that never released, a CRC fault — previously all of them read
+  "OneWire bus error"), repeats each cycle while it persists, and the cached
+  addresses plus the power mode found with them are dropped, since both
+  described a bus that was working. Consumers get an empty slice, so a lost
+  sensor reads as absent rather than holding its last value for ever.
+
 ### Added
 
 - **Parasite-powered (two-wire) DS18B20 sensors work on the same code path.**
