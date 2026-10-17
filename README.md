@@ -163,7 +163,7 @@ Async task loops using `embassy_time::Ticker` with `fn(...)` callbacks for decou
 | Module | Loop interval | Callback |
 |--------|---------------|----------|
 | `rpm` | configurable | `fn(f32)` — RPM value |
-| `pps` | 500 ms | `fn(&PpsReadings)` + `fn() -> PpsSetpoint` |
+| `pps` | 25 ms slots, 100 ms tick | `fn(&PpsReadings)` + `fn() -> PpsSetpoint` |
 | `ow_temp` | 3 s | `fn(&[(u64, f32)])` — address/temperature pairs |
 | `shared_i2c` | — | `SharedI2cBus` async mutex for multi-task I2C access |
 
@@ -539,12 +539,14 @@ pub fn read_pulse_hz(pcnt: &mut PcntDriver, config: &RpmConfig) -> f32
 pub async fn pulse_loop(resources: RpmResources<'static>, config: RpmConfig, on_pulse_hz: fn(f32))
 
 // io::pps
-pub struct PpsReadings { pub voltage: f32, pub current: f32, pub temperature: f32, ... }
-pub struct PpsSetpoint { pub current_limit: Option<f32>, pub voltage_limit: Option<f32>, pub enabled: Option<bool> }
-// `on_input_voltage` is the protection input alone, polled every 100 ms between
-// the 500 ms full cycles: it is one register, and it is what a host's
-// over-voltage trip reads, so it must not wait on the rest.
-pub async fn pps_loop(resources: PpsResources, on_read: fn(&PpsReadings), get_setpoint: fn() -> PpsSetpoint, on_input_voltage: fn(f32))
+pub struct PpsReadings { pub voltage: f32, pub current: f32, pub temperature: f32, pub input_voltage: f32,
+    pub running_mode: PpsRunningMode, pub enabled: bool, pub voltage_set: f32, pub current_set: f32,
+    pub fresh: bool, pub rejected: u32 }
+// NaN voltage/current = not written; `enabled: None` = ENABLE untouched.
+pub struct PpsSetpoint { pub voltage: f32, pub current: f32, pub enabled: Option<bool> }
+// One transaction per 25 ms slot: write setpoints, read bank, enable on
+// mismatch, read bank. Never returns. See docs/pps-register-map.md.
+pub async fn pps_loop(resources: PpsResources, on_read: fn(&PpsReadings), get_setpoint: fn() -> PpsSetpoint) -> !
 
 // io::ow_temp
 pub async fn ow_loop(resources: OnewireResources<'static>, on_temperatures: fn(&[(u64, f32)]))
@@ -798,7 +800,7 @@ fork and the `[patch]` are dropped.
   state belong to the core that armed it, so moving the bus to another core is now
   a build error rather than unchecked breakage
 - **Resource pattern**: `*Resources` structs bundle peripherals, consumed by `into_driver()` or task loops
-- **IO loops** use error counting with threshold (e.g. PPS breaks after 10 consecutive errors)
+- **IO loops** report errors rather than retire: the PPS loop logs a failing link as an episode (first error, once a second, recovery) and never stops
 - **GPIO35 (CoreS3)**: GPIO35 is the display DC line (and is hardware-shared with SPI2 MISO). The cores3 example uses no SD/MISO, so it drives DC as a plain `Output` — `Output::new` configures the pad's IO-MUX so the pin actually drives. (A consumer that *also* needs MISO on the same bus, like alternator-regulator's SD card, must instead claim GPIO35 as MISO and toggle DC via register-level muxing.)
 
 ## License
