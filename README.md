@@ -177,7 +177,9 @@ Short(taps)/Long }`, so an application maps input in one place for both boards:
   A/B/C keys (GPIO39/38/37).
 - **CoreS3**: `TouchButtons::new(i2c, TouchButtonsConfig::default())` →
   `next_event().await` — the FT6336U bottom strip split into three zones, with
-  short/multi-tap/long-press detection.
+  short/multi-tap/long-press detection. A key needs a still stroke that starts
+  in its zone; swipes emit nothing. `next_input().await` also reports a double
+  tap above the strip (`TouchInput::DoubleTap`).
 
 Both drivers count consecutive taps, which delays every single press by the
 multi-tap window (~350 ms Fire27 / 300 ms CoreS3). Latency-sensitive input (an

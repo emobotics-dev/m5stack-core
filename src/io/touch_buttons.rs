@@ -8,6 +8,13 @@
 //! [`ButtonEvent`](crate::io::buttons::ButtonEvent) as the Fire27's physical
 //! buttons ([`crate::io::buttons`]), so the application maps input events in
 //! one place for both boards.
+//!
+//! Each contact is judged as one **stroke**, finger down to finger up, by
+//! where it started and whether it stayed put. A stroke that travels more
+//! than [`TouchButtonsConfig::tap_slop_px`] is a swipe and emits nothing: a
+//! drag that merely crossed the strip used to fire the key it crossed. Above
+//! the strip, two still taps in quick succession are a
+//! [`TouchInput::DoubleTap`] ([`TouchButtons::next_input`]).
 
 use embassy_time::{Duration, Instant, Timer};
 
@@ -34,6 +41,12 @@ pub struct TouchButtonsConfig {
     /// X below this (and ≥ `zone_x_left`) is [`ButtonId::Center`]; above,
     /// [`ButtonId::Right`].
     pub zone_x_right: u16,
+    /// Travel, in px on either axis, beyond which a stroke is a swipe and
+    /// emits nothing.
+    pub tap_slop_px: u16,
+    /// Max gap from the first tap's release to the second's touch-down for a
+    /// [`TouchInput::DoubleTap`]. `0` disables it.
+    pub double_tap_ms: u64,
 }
 
 /// Bottom 40 px strip (y ≥ 200) split into thirds.
@@ -46,6 +59,8 @@ impl Default for TouchButtonsConfig {
             zone_y_min: 200,
             zone_x_left: 107,
             zone_x_right: 213,
+            tap_slop_px: 24,
+            double_tap_ms: 400,
         }
     }
 }
@@ -65,6 +80,161 @@ impl TouchButtonsConfig {
     }
 }
 
+/// Everything the touch panel can mean: a key, or a double tap above the strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchInput {
+    Button(ButtonEvent),
+    DoubleTap,
+}
+
+/// One contact, finger down to finger up.
+#[derive(Clone, Copy)]
+struct Stroke {
+    start: (u16, u16),
+    start_ms: u64,
+    /// Key zone it started in; `None` = the screen above the strip.
+    zone: Option<ButtonId>,
+    /// Travelled past the slop at some point: a swipe, never a tap.
+    moved: bool,
+    long_fired: bool,
+}
+
+/// The stroke decoder: no I/O, no clock, so it is a pure function of the
+/// samples it is fed.
+struct Decoder {
+    stroke: Option<Stroke>,
+    // multi-tap state
+    tap_zone: Option<ButtonId>,
+    tap_count: usize,
+    last_release_ms: u64,
+    /// Release time of a still screen tap still waiting for its second.
+    screen_tap_ms: Option<u64>,
+}
+
+impl Decoder {
+    const fn new() -> Self {
+        Self {
+            stroke: None,
+            tap_zone: None,
+            tap_count: 0,
+            last_release_ms: 0,
+            screen_tap_ms: None,
+        }
+    }
+
+    fn classify(c: &TouchButtonsConfig, (x, y): (u16, u16)) -> Option<ButtonId> {
+        if y < c.zone_y_min {
+            return None;
+        }
+        Some(if x < c.zone_x_left {
+            ButtonId::Left
+        } else if x < c.zone_x_right {
+            ButtonId::Center
+        } else {
+            ButtonId::Right
+        })
+    }
+
+    /// Feed one poll's sample; returns what it completed, if anything.
+    fn step(
+        &mut self,
+        c: &TouchButtonsConfig,
+        now_ms: u64,
+        touch: Option<(u16, u16)>,
+    ) -> Option<TouchInput> {
+        if touch.is_none()
+            && let Some(s) = self.stroke.take()
+        {
+            if s.moved || s.long_fired {
+                self.screen_tap_ms = None;
+                return None;
+            }
+            return match s.zone {
+                Some(zone) => self.key_tap(zone, now_ms),
+                None => self.screen_tap(c, s, now_ms),
+            };
+        }
+        match (self.stroke.as_mut(), touch) {
+            // No stroke, still no touch: flush a pending multi-tap once the
+            // tap window has passed.
+            (None, None) => {
+                if self.tap_count > 0 && now_ms - self.last_release_ms > c.multi_tap_ms {
+                    let id = self.tap_zone.take()?;
+                    let count = core::mem::take(&mut self.tap_count);
+                    return Some(TouchInput::Button(ButtonEvent {
+                        id,
+                        action: ButtonAction::Short(count),
+                    }));
+                }
+                None
+            }
+            (None, Some(p)) => {
+                self.stroke = Some(Stroke {
+                    start: p,
+                    start_ms: now_ms,
+                    zone: Self::classify(c, p),
+                    moved: false,
+                    long_fired: false,
+                });
+                None
+            }
+            (Some(s), Some((x, y))) => {
+                if x.abs_diff(s.start.0).max(y.abs_diff(s.start.1)) > c.tap_slop_px {
+                    s.moved = true;
+                }
+                let zone = s.zone.filter(|_| !s.moved && !s.long_fired)?;
+                if now_ms - s.start_ms <= c.long_press_ms {
+                    return None;
+                }
+                s.long_fired = true;
+                // A long press cancels any pending multi-tap.
+                self.tap_count = 0;
+                self.tap_zone = None;
+                Some(TouchInput::Button(ButtonEvent {
+                    id: zone,
+                    action: ButtonAction::Long,
+                }))
+            }
+            // Released: handled above.
+            (Some(_), None) => None,
+        }
+    }
+
+    fn key_tap(&mut self, zone: ButtonId, now_ms: u64) -> Option<TouchInput> {
+        self.last_release_ms = now_ms;
+        if self.tap_zone == Some(zone) {
+            // Same zone — accumulate the multi-tap.
+            self.tap_count += 1;
+            return None;
+        }
+        // Different zone or first tap — flush the old zone's taps (if any),
+        // start counting the new.
+        let pending = self.tap_zone.replace(zone).filter(|_| self.tap_count > 0);
+        let count = core::mem::replace(&mut self.tap_count, 1);
+        pending.map(|id| {
+            TouchInput::Button(ButtonEvent {
+                id,
+                action: ButtonAction::Short(count),
+            })
+        })
+    }
+
+    fn screen_tap(&mut self, c: &TouchButtonsConfig, s: Stroke, now_ms: u64) -> Option<TouchInput> {
+        // A still hold is not a tap either.
+        if c.double_tap_ms == 0 || now_ms - s.start_ms > c.long_press_ms {
+            self.screen_tap_ms = None;
+            return None;
+        }
+        match self.screen_tap_ms.take() {
+            Some(first) if s.start_ms - first <= c.double_tap_ms => Some(TouchInput::DoubleTap),
+            _ => {
+                self.screen_tap_ms = Some(now_ms);
+                None
+            }
+        }
+    }
+}
+
 /// The emulated three-button strip. Construct once, then await
 /// [`next_event`](Self::next_event) in a loop.
 pub struct TouchButtons {
@@ -72,14 +242,7 @@ pub struct TouchButtons {
     config: TouchButtonsConfig,
     /// FT6336U probed and answering (it may need AXP2101 power-up time).
     probed: bool,
-    // press state
-    pressed: Option<ButtonId>,
-    press_start: Instant,
-    long_fired: bool,
-    // multi-tap state
-    tap_zone: Option<ButtonId>,
-    tap_count: usize,
-    last_release: Instant,
+    decoder: Decoder,
 }
 
 impl TouchButtons {
@@ -96,26 +259,8 @@ impl TouchButtons {
             i2c,
             config,
             probed: false,
-            pressed: None,
-            press_start: Instant::now(),
-            long_fired: false,
-            tap_zone: None,
-            tap_count: 0,
-            last_release: Instant::now(),
+            decoder: Decoder::new(),
         }
-    }
-
-    fn classify(&self, x: u16, y: u16) -> Option<ButtonId> {
-        if y < self.config.zone_y_min {
-            return None;
-        }
-        Some(if x < self.config.zone_x_left {
-            ButtonId::Left
-        } else if x < self.config.zone_x_right {
-            ButtonId::Center
-        } else {
-            ButtonId::Right
-        })
     }
 
     /// Wait for the FT6336U to appear on the bus (first call only — the
@@ -140,17 +285,15 @@ impl TouchButtons {
         }
     }
 
-    /// Poll the touch controller until the state machine produces the next
-    /// [`ButtonEvent`]. Press state persists across calls, so awaiting this
-    /// in a loop loses no events.
-    pub async fn next_event(&mut self) -> ButtonEvent {
+    /// Poll the touch controller until a stroke completes a key or a double
+    /// tap. Stroke state persists across calls, so awaiting this in a loop
+    /// loses no events.
+    pub async fn next_input(&mut self) -> TouchInput {
         if !self.probed {
             self.probe().await;
         }
-
         loop {
             Timer::after(Duration::from_millis(self.config.poll_ms)).await;
-
             let touch = match ft6336u::read_touch(self.i2c).await {
                 Ok(t) => t,
                 Err(e) => {
@@ -158,73 +301,20 @@ impl TouchButtons {
                     continue;
                 }
             };
-            let cur_zone = touch.and_then(|(x, y)| self.classify(x, y));
+            if let Some(input) = self
+                .decoder
+                .step(&self.config, Instant::now().as_millis(), touch)
+            {
+                return input;
+            }
+        }
+    }
 
-            match (self.pressed, cur_zone) {
-                // No touch was active, still no touch: flush a pending
-                // multi-tap once the tap window has passed.
-                (None, None) => {
-                    if self.tap_count > 0
-                        && self.last_release.elapsed()
-                            > Duration::from_millis(self.config.multi_tap_ms)
-                    {
-                        let id = self.tap_zone.take().unwrap();
-                        let count = core::mem::take(&mut self.tap_count);
-                        return ButtonEvent {
-                            id,
-                            action: ButtonAction::Short(count),
-                        };
-                    }
-                }
-                // New touch down in a zone.
-                (None, Some(zone)) => {
-                    self.pressed = Some(zone);
-                    self.press_start = Instant::now();
-                    self.long_fired = false;
-                }
-                // Touch held.
-                (Some(zone), Some(_cur)) => {
-                    if !self.long_fired
-                        && self.press_start.elapsed()
-                            > Duration::from_millis(self.config.long_press_ms)
-                    {
-                        self.long_fired = true;
-                        // A long press cancels any pending multi-tap.
-                        self.tap_count = 0;
-                        self.tap_zone = None;
-                        return ButtonEvent {
-                            id: zone,
-                            action: ButtonAction::Long,
-                        };
-                    }
-                }
-                // Touch released.
-                (Some(zone), None) => {
-                    self.pressed = None;
-                    if !self.long_fired {
-                        if self.tap_zone == Some(zone) {
-                            // Same zone — accumulate the multi-tap.
-                            self.tap_count += 1;
-                            self.last_release = Instant::now();
-                        } else {
-                            // Different zone or first tap — flush the old
-                            // zone's taps (if any), start counting the new.
-                            let pending = self
-                                .tap_zone
-                                .replace(zone)
-                                .filter(|_| self.tap_count > 0)
-                                .map(|old| ButtonEvent {
-                                    id: old,
-                                    action: ButtonAction::Short(self.tap_count),
-                                });
-                            self.tap_count = 1;
-                            self.last_release = Instant::now();
-                            if let Some(event) = pending {
-                                return event;
-                            }
-                        }
-                    }
-                }
+    /// [`next_input`](Self::next_input), keys only: a double tap is dropped.
+    pub async fn next_event(&mut self) -> ButtonEvent {
+        loop {
+            if let TouchInput::Button(e) = self.next_input().await {
+                return e;
             }
         }
     }
