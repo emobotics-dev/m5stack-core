@@ -227,14 +227,24 @@ and never lets go of the port — that is what catches the identity line at
   you find yourself editing a runner script to do a run, that script is wrong —
   the varying part belongs on the command line or in `hil.toml`.
 
-## Miri covers the host crates — and only those
+## Host tests: the host crates and the library's hardware-free modules
 
-CI's `miri` leg interprets `m5stack-core-build` and `m5stack-core-hil`. That is
-the **ceiling, not a staging post**: the library has no test target (`[lib]
-test = false`), and asking for one anyway dies in esp-hal, where `&*Self::PTR`
-on a peripheral address is `E0080` *"dangling reference … has no provenance"* —
-MMIO is not an allocation and cannot become one under Miri's model. Examples are
-`#![no_main]`, so they carry no harness either.
+CI's `host` and `miri` legs run `m5stack-core-build`, `m5stack-core-hil` and the
+**library's hardware-free modules** (today `io::pps_plan`). The library builds on
+the host because every esp-* dependency (and the examples' dev-dependencies) is
+`[target.'cfg(target_os = "none")']`, and every chip module is gated on
+`target_os = "none"` in `lib.rs`/`io/mod.rs` — the esp-storage/esp-bootloader
+pattern, no extra crate. Chip code itself stays out of reach: esp-hal's
+`&*Self::PTR` on a peripheral address is `E0080` *"dangling reference … has no
+provenance"* under Miri. **To make logic testable, move it into a module with no
+chip imports, declare it ungated, and put `#[cfg(test)]` tests in it.** Run:
+
+```sh
+cargo test --lib --target x86_64-unknown-linux-gnu --config 'unstable.build-std=["std"]'
+cd /tmp && cargo +nightly miri test --lib --manifest-path <repo>/Cargo.toml
+```
+
+Examples are `#![no_main]`, so they carry no harness.
 
 Run it the way CI does, **from outside the repo**. Miri builds its MIR-only
 sysroot by running cargo in the current directory, so from inside it inherits

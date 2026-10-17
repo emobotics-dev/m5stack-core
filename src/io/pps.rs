@@ -24,6 +24,8 @@ use embassy_time::{Duration, Instant, Ticker, Timer};
 
 use crate::driver::pps::{ADDRESS, PpsBank, PpsDriver};
 pub use crate::driver::pps::{PpsError, PpsRunningMode};
+use crate::io::pps_plan::{Held, Planner, Transaction};
+pub use crate::io::pps_plan::{PPS_SLOT_MS, PPS_TICK_MS, PpsSetpoint, SCHEDULE, Slot};
 use crate::io::shared_i2c::SharedI2cBus;
 
 /// One bank read, as the consumer sees it.
@@ -47,41 +49,10 @@ pub struct PpsReadings {
     pub rejected: u32,
 }
 
-/// What the module should hold. Sampled every slot.
-#[derive(Clone, Copy)]
-pub struct PpsSetpoint {
-    /// Not written while either is NaN: no value is better than a stale one.
-    pub voltage: f32,
-    pub current: f32,
-    /// `None` leaves ENABLE as it is.
-    pub enabled: Option<bool>,
-}
-
 pub struct PpsResources {
     pub i2c: &'static SharedI2cBus,
 }
 
-/// Slot length. A slot holds one transaction of at most ~1 ms; the rest is the
-/// gap the module needs before it answers the next one.
-pub const PPS_SLOT_MS: u64 = 25;
-
-/// What a slot is for. A slot runs at most one transaction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Slot {
-    /// Deliver the command: the setpoints, or ENABLE = 0 if a disable is due.
-    Command,
-    /// Read the bank back.
-    Read,
-    /// Correct ENABLE if the bank disagrees with the setpoint.
-    Enable,
-}
-
-/// One tick. Every write is followed by a read, and reads alternate with
-/// writes, so nothing is ever addressed right after another transaction.
-pub const SCHEDULE: [Slot; 4] = [Slot::Command, Slot::Read, Slot::Enable, Slot::Read];
-
-/// A tick: one pass through [`SCHEDULE`].
-pub const PPS_TICK_MS: u64 = PPS_SLOT_MS * SCHEDULE.len() as u64;
 /// Period of the probe while the module has never answered.
 const PROBE_PERIOD: Duration = Duration::from_secs(1);
 /// How often an ongoing error episode is reported.
@@ -163,82 +134,25 @@ impl Link {
     }
 }
 
-/// The one transaction a slot decided on.
-#[derive(Clone, Copy, Debug)]
-enum Transaction {
-    Setpoints { voltage: f32, current: f32 },
-    Enable(bool),
-    Read,
-}
-
-impl Transaction {
-    fn name(&self) -> &'static str {
-        match self {
-            Transaction::Setpoints { .. } => "setpoints",
-            Transaction::Enable(true) => "enable",
-            Transaction::Enable(false) => "disable",
-            Transaction::Read => "read",
-        }
-    }
-}
-
-/// What the loop knows about the module: its last bank read and what this
-/// loop last wrote to it.
+/// The planner plus what the consumer needs beyond it: the last bank (for
+/// FLAG) and the rejected-reading count.
 struct Mirror {
+    planner: Planner,
     bank: Option<PpsBank>,
-    written: Option<(f32, f32)>,
     rejected: u32,
 }
 
 impl Mirror {
     const fn new() -> Self {
         Self {
+            planner: Planner::new(),
             bank: None,
-            written: None,
             rejected: 0,
         }
     }
 
-    /// The bank holds exactly the setpoints last written, compared bit for bit.
-    fn holds(&self, bank: &PpsBank) -> bool {
-        self.written.is_some_and(|(v, i)| {
-            bank.voltage_set.to_bits() == v.to_bits() && bank.current_set.to_bits() == i.to_bits()
-        })
-    }
-
-    /// ENABLE = 0 is due whenever it is asked for and not known to be done.
-    fn disable_due(&self, sp: &PpsSetpoint) -> bool {
-        sp.enabled == Some(false) && self.bank.is_none_or(|b| b.enabled)
-    }
-
-    /// ENABLE = 1 only once the module holds what was last written. Not the
-    /// latest setpoint: that moves every tick while charging, so it may never
-    /// match.
-    fn enable_due(&self, sp: &PpsSetpoint) -> bool {
-        sp.enabled == Some(true) && self.bank.is_some_and(|b| !b.enabled && self.holds(&b))
-    }
-
-    /// The transaction for `slot`, or none if nothing is due. No I/O.
-    fn plan(&self, slot: Slot, sp: &PpsSetpoint) -> Option<Transaction> {
-        match slot {
-            Slot::Read => Some(Transaction::Read),
-            // A disable takes the first write slot it can get.
-            Slot::Command | Slot::Enable if self.disable_due(sp) => {
-                Some(Transaction::Enable(false))
-            }
-            Slot::Command if sp.voltage.is_finite() && sp.current.is_finite() => {
-                Some(Transaction::Setpoints {
-                    voltage: sp.voltage,
-                    current: sp.current,
-                })
-            }
-            Slot::Enable if self.enable_due(sp) => Some(Transaction::Enable(true)),
-            Slot::Command | Slot::Enable => None,
-        }
-    }
-
-    /// Run `t` and fold its outcome into the mirror. A rejected reading is not a
-    /// link failure: the module answered, the sample did not pass.
+    /// Run `t` and fold its outcome in. A rejected reading is not a link
+    /// failure: the module answered, the sample did not pass.
     async fn run(
         &mut self,
         pps: &mut PpsDriver,
@@ -248,11 +162,16 @@ impl Mirror {
         match t {
             Transaction::Setpoints { voltage, current } => {
                 pps.write_setpoints(voltage, current).await?;
-                self.written = Some((voltage, current));
+                self.planner.wrote(voltage, current);
             }
             Transaction::Enable(on) => pps.write_enable(on).await?,
             Transaction::Read => match pps.read_bank().await {
                 Ok(b) => {
+                    let held = Held {
+                        enabled: b.enabled,
+                        voltage_set: b.voltage_set,
+                        current_set: b.current_set,
+                    };
                     on_read(&PpsReadings {
                         voltage: b.voltage,
                         current: b.current,
@@ -262,10 +181,11 @@ impl Mirror {
                         enabled: b.enabled,
                         voltage_set: b.voltage_set,
                         current_set: b.current_set,
-                        delivered: self.holds(&b),
+                        delivered: self.planner.holds(&held),
                         fresh: self.bank.is_none_or(|prev| prev.flag != b.flag),
                         rejected: self.rejected,
                     });
+                    self.planner.read(held);
                     self.bank = Some(b);
                 }
                 Err(e) if e.is_transient() => {
@@ -306,7 +226,7 @@ pub async fn pps_loop(
         let slot = SCHEDULE[next];
         next = (next + 1) % SCHEDULE.len();
         // Nothing due: no transaction, so no evidence about the link either way.
-        if let Some(t) = mirror.plan(slot, &get_setpoint()) {
+        if let Some(t) = mirror.planner.plan(slot, &get_setpoint()) {
             match mirror.run(&mut pps, t, on_read).await {
                 Ok(()) => link.ok(),
                 Err(e) => link.failed(t.name(), &e),

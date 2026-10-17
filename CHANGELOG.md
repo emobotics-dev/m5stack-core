@@ -24,6 +24,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `on_input_voltage` and returns `!`, and the per-register driver getters and
   setters are replaced by `read_bank`, `write_setpoints`, `write_enable`.
   Register map: `docs/pps-register-map.md`.
+- **The library has host tests for its hardware-free modules.** esp-*
+  dependencies are target-only and chip modules are gated on
+  `target_os = "none"`, so `cargo test --lib --target <host>` builds just the
+  pure code; CI runs it natively and under Miri. First user: the PPS slot
+  planner (`io::pps_plan`, 8 tests).
 - **I2C bus timeout 1 ms on both boards** (`BusCycles(400)`, was 20, ~50 us),
   plus a 3 ms software deadline per transaction on fire27, so a stuck
   transaction cannot hold the APP-core executor longer than that.

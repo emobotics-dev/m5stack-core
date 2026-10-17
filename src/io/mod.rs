@@ -42,6 +42,8 @@ pub mod console;
 pub mod ow_temp;
 #[cfg(target_os = "none")]
 pub mod pps;
+/// Hardware-free: builds and is tested on the host too.
+pub mod pps_plan;
 #[cfg(target_os = "none")]
 pub mod rpm;
 #[cfg(all(target_os = "none", feature = "serial-cmd"))]

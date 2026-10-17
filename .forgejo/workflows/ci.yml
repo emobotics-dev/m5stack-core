@@ -179,6 +179,15 @@ jobs:
           RUSTFLAGS: -D warnings
         run: cargo test
 
+      # The library's hardware-free modules (`io::pps_plan`). Every esp-*
+      # dependency is target-only and every chip module is gated on
+      # `target_os = "none"`, so a host build is just those. From the root, so
+      # `--target` and `--config` override the Xtensa pin and its build-std.
+      - name: Test BSP hardware-free modules (host)
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --lib --target x86_64-unknown-linux-gnu --config 'unstable.build-std=["std"]'
+
   # ── formatting ──────────────────────────────────────────────────────────────
   fmt:
     name: rustfmt
@@ -214,12 +223,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # The host crates are the CEILING here, not a first instalment. The
-      # library has no test target (`[lib] test = false`, no `#[cfg(test)]`
-      # anywhere), so there is nothing to interpret; asking anyway dies in
-      # esp-hal, where `&*Self::PTR` on a peripheral address is E0080 "dangling
-      # reference ... has no provenance" — MMIO is not an allocation and cannot
-      # become one under Miri's model. Examples are `#![no_main]`, so they carry
+      # The host crates plus the library's hardware-free modules. The rest of
+      # the library cannot be interpreted: esp-hal's `&*Self::PTR` on a
+      # peripheral address is E0080 "dangling reference ... has no provenance"
+      # — MMIO is not an allocation and cannot become one under Miri's model —
+      # so chip code is gated on `target_os = "none"` and never built here. Examples are `#![no_main]`, so they carry
       # no test harness either. Note also what this leg does NOT cover: the only
       # `unsafe` in the repo is serial.rs's two ioctls, reachable solely through
       # a real tty, so every test that touches them is `#[ignore]`d.
@@ -234,6 +242,9 @@ jobs:
       # provide is precisely what must not happen here.
       - name: Miri (build helper)
         run: cd /tmp && cargo +nightly miri test --manifest-path "$GITHUB_WORKSPACE/m5stack-core-build/Cargo.toml"
+
+      - name: Miri (BSP hardware-free modules)
+        run: cd /tmp && cargo +nightly miri test --lib --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
 
       # Isolation is disabled only here, and only because it is load-bearing: a
       # `flash` test opens a fixture file, which Miri refuses under isolation.
