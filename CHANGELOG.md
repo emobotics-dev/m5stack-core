@@ -8,6 +8,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **`TouchButtons` judges each contact as a stroke, and a swipe is no key.**
+  A key fired on whatever zone the finger was in at the poll that classified
+  it, so a drag that started above the strip and crossed it, or started in it
+  and left, fired a key nobody pressed. Now a key needs a stroke that STARTS in
+  its zone and travels at most `tap_slop_px` (24 px); anything else emits
+  nothing. Breaking: `TouchButtonsConfig` gains `tap_slop_px` and
+  `double_tap_ms`, so a struct literal without `..Default::default()` stops
+  compiling.
+
 - **A disconnected DS18B20 now reads as absent, and a reconnected one comes
   back by itself.** Three holes made it read as *stuck at its last value*:
   the presence pulse before `Convert T` was taken and ignored, the cached ROM
@@ -37,6 +46,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sensor reads as absent rather than holding its last value for ever.
 
 ### Added
+
+- **`TouchButtons::next_input` reports a double tap above the strip**
+  (`TouchInput::DoubleTap`): two still taps, the second touching down within
+  `double_tap_ms` (400 ms, `0` = off) of the first's release. `next_event`
+  still yields keys only.
 
 - **Parasite-powered (two-wire) DS18B20 sensors work on the same code path.**
   The bus is asked how it is powered — Read Power Supply (`0xB4`) after a Skip
