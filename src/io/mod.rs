@@ -19,6 +19,7 @@ pub enum InputCaps {
 /// The running board's input capability (#32 I2). Fire27 reports a 3-button
 /// keypad; CoreS3 reports its touch-panel size. Lets a view install the right
 /// indev without hardcoding the board.
+#[cfg(target_os = "none")]
 pub const fn input_caps() -> InputCaps {
     #[cfg(feature = "fire27")]
     {
@@ -33,13 +34,21 @@ pub const fn input_caps() -> InputCaps {
     }
 }
 
+#[cfg(target_os = "none")]
 pub mod buttons;
+#[cfg(target_os = "none")]
 pub mod console;
+#[cfg(target_os = "none")]
 pub mod ow_temp;
+#[cfg(target_os = "none")]
 pub mod pps;
+#[cfg(target_os = "none")]
 pub mod rpm;
-#[cfg(feature = "serial-cmd")]
+#[cfg(all(target_os = "none", feature = "serial-cmd"))]
 pub mod serial_cmd;
+#[cfg(target_os = "none")]
 pub mod shared_i2c;
+#[cfg(target_os = "none")]
 pub mod touch_buttons;
+#[cfg(target_os = "none")]
 pub mod watchdog;

@@ -35,7 +35,8 @@ include = [
 ]
 
 [lib]
-test = false
+# Lib tests run on the HOST and cover only the hardware-free modules: the esp-*
+# dependencies below are target-only, so `cargo test` there builds just those.
 bench = false
 
 [features]
@@ -167,7 +168,9 @@ ex-ui-thread       = []
 ex-ui-flush-thread = ["ex-ui-thread"]
 ex-ui-app-core     = ["ex-ui-flush-thread"]
 
-[dependencies]
+# Target-only, so a host `cargo test` compiles the crate without them (the
+# hardware modules are gated on `target_os = "none"` in lib.rs).
+[target.'cfg(target_os = "none")'.dependencies]
 # esp-hal family — stock crates.io versions so the crate publishes. The whole
 # family is version-locked together, so they are pinned exactly; local and
 # example builds are redirected to the emobotics fork (a coherent snapshot of
@@ -201,6 +204,8 @@ esp-rtos             = { version = "=0.4.0", optional = true, features = ["embas
 # only `cargo package` reveals. A floor satisfies both: stock takes the 0.1.4
 # esp-radio demands, local takes the fork's 0.1.5.
 esp-rom-sys         = { version = ">=0.1.4, <0.2" }
+
+[dependencies]
 
 # embedded-hal family
 embedded-hal        = "1.0.0"
@@ -393,7 +398,9 @@ required-features = ["ex-probes", "ex-coex"]
 #
 # Cargo forbids `optional = true` on a dev-dependency, so these cannot be
 # feature-gated: any example target builds all of them. See the `ex-*` features.
-[dev-dependencies]
+# Examples only, and examples only build for the boards: target-only like the
+# esp-* dependencies, so a host `cargo test` does not compile them.
+[target.'cfg(target_os = "none")'.dev-dependencies]
 # Only what the library does not already depend on — a name may not resolve to
 # two different sources, and examples can use the package's own [dependencies].
 esp-radio-rtos-driver = { workspace = true }
