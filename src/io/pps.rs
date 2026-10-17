@@ -2,14 +2,15 @@
 //! The PPS link: one transaction per 25 ms slot, so a tick never skips a beat.
 //!
 //! The module NACKs a transaction addressed right after another one ended, so
-//! no two transactions ever run back to back. Each 100 ms tick has four slots:
+//! no two transactions ever run back to back. [`SCHEDULE`] gives each 25 ms
+//! slot one purpose; per 100 ms tick:
 //!
-//! | Slot | Transaction |
-//! |---|---|
-//! | 0 | write the setpoints (or ENABLE = 0, if a disable is due) |
-//! | 1 | read the bank `0x04..=0x1F` |
-//! | 2 | write ENABLE, only if the bank disagrees with the setpoint |
-//! | 3 | read the bank |
+//! | Slot | Purpose | Transaction |
+//! |---|---|---|
+//! | 0 | [`Slot::Command`] | write the setpoints (or ENABLE = 0, if a disable is due) |
+//! | 1 | [`Slot::Read`] | read the bank `0x04..=0x1F` |
+//! | 2 | [`Slot::Enable`] | write ENABLE, only if the bank disagrees with the setpoint |
+//! | 3 | [`Slot::Read`] | read the bank |
 //!
 //! So a command reaches the module within one tick, a reading is never older
 //! than 50 ms, and every write is verified by the next read. The output is only
@@ -63,7 +64,24 @@ pub struct PpsResources {
 /// Slot length. A slot holds one transaction of at most ~1 ms; the rest is the
 /// gap the module needs before it answers the next one.
 pub const PPS_SLOT_MS: u64 = 25;
-const SLOTS_PER_TICK: u32 = 4;
+
+/// What a slot is for. A slot runs at most one transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    /// Deliver the command: the setpoints, or ENABLE = 0 if a disable is due.
+    Command,
+    /// Read the bank back.
+    Read,
+    /// Correct ENABLE if the bank disagrees with the setpoint.
+    Enable,
+}
+
+/// One tick. Every write is followed by a read, and reads alternate with
+/// writes, so nothing is ever addressed right after another transaction.
+pub const SCHEDULE: [Slot; 4] = [Slot::Command, Slot::Read, Slot::Enable, Slot::Read];
+
+/// A tick: one pass through [`SCHEDULE`].
+pub const PPS_TICK_MS: u64 = PPS_SLOT_MS * SCHEDULE.len() as u64;
 /// Period of the probe while the module has never answered.
 const PROBE_PERIOD: Duration = Duration::from_secs(1);
 /// How often an ongoing error episode is reported.
@@ -145,22 +163,120 @@ impl Link {
     }
 }
 
-/// ENABLE = 0 is due whenever it is asked for and not known to be done.
-fn disable_due(sp: &PpsSetpoint, bank: Option<&PpsBank>) -> bool {
-    sp.enabled == Some(false) && bank.is_none_or(|b| b.enabled)
+/// The one transaction a slot decided on.
+#[derive(Clone, Copy, Debug)]
+enum Transaction {
+    Setpoints { voltage: f32, current: f32 },
+    Enable(bool),
+    Read,
 }
 
-/// The bank holds exactly the setpoints last written, compared bit for bit.
-fn holds(bank: &PpsBank, written: Option<(f32, f32)>) -> bool {
-    written.is_some_and(|(v, i)| {
-        bank.voltage_set.to_bits() == v.to_bits() && bank.current_set.to_bits() == i.to_bits()
-    })
+impl Transaction {
+    fn name(&self) -> &'static str {
+        match self {
+            Transaction::Setpoints { .. } => "setpoints",
+            Transaction::Enable(true) => "enable",
+            Transaction::Enable(false) => "disable",
+            Transaction::Read => "read",
+        }
+    }
 }
 
-/// ENABLE = 1 only once the module holds what was last written. Not the latest
-/// setpoint: that moves every tick while charging, so it may never match.
-fn enable_due(sp: &PpsSetpoint, bank: Option<&PpsBank>, written: Option<(f32, f32)>) -> bool {
-    sp.enabled == Some(true) && bank.is_some_and(|b| !b.enabled && holds(b, written))
+/// What the loop knows about the module: its last bank read and what this
+/// loop last wrote to it.
+struct Mirror {
+    bank: Option<PpsBank>,
+    written: Option<(f32, f32)>,
+    rejected: u32,
+}
+
+impl Mirror {
+    const fn new() -> Self {
+        Self {
+            bank: None,
+            written: None,
+            rejected: 0,
+        }
+    }
+
+    /// The bank holds exactly the setpoints last written, compared bit for bit.
+    fn holds(&self, bank: &PpsBank) -> bool {
+        self.written.is_some_and(|(v, i)| {
+            bank.voltage_set.to_bits() == v.to_bits() && bank.current_set.to_bits() == i.to_bits()
+        })
+    }
+
+    /// ENABLE = 0 is due whenever it is asked for and not known to be done.
+    fn disable_due(&self, sp: &PpsSetpoint) -> bool {
+        sp.enabled == Some(false) && self.bank.is_none_or(|b| b.enabled)
+    }
+
+    /// ENABLE = 1 only once the module holds what was last written. Not the
+    /// latest setpoint: that moves every tick while charging, so it may never
+    /// match.
+    fn enable_due(&self, sp: &PpsSetpoint) -> bool {
+        sp.enabled == Some(true) && self.bank.is_some_and(|b| !b.enabled && self.holds(&b))
+    }
+
+    /// The transaction for `slot`, or none if nothing is due. No I/O.
+    fn plan(&self, slot: Slot, sp: &PpsSetpoint) -> Option<Transaction> {
+        match slot {
+            Slot::Read => Some(Transaction::Read),
+            // A disable takes the first write slot it can get.
+            Slot::Command | Slot::Enable if self.disable_due(sp) => {
+                Some(Transaction::Enable(false))
+            }
+            Slot::Command if sp.voltage.is_finite() && sp.current.is_finite() => {
+                Some(Transaction::Setpoints {
+                    voltage: sp.voltage,
+                    current: sp.current,
+                })
+            }
+            Slot::Enable if self.enable_due(sp) => Some(Transaction::Enable(true)),
+            Slot::Command | Slot::Enable => None,
+        }
+    }
+
+    /// Run `t` and fold its outcome into the mirror. A rejected reading is not a
+    /// link failure: the module answered, the sample did not pass.
+    async fn run(
+        &mut self,
+        pps: &mut PpsDriver,
+        t: Transaction,
+        on_read: fn(&PpsReadings),
+    ) -> Result<(), PpsError> {
+        match t {
+            Transaction::Setpoints { voltage, current } => {
+                pps.write_setpoints(voltage, current).await?;
+                self.written = Some((voltage, current));
+            }
+            Transaction::Enable(on) => pps.write_enable(on).await?,
+            Transaction::Read => match pps.read_bank().await {
+                Ok(b) => {
+                    on_read(&PpsReadings {
+                        voltage: b.voltage,
+                        current: b.current,
+                        temperature: b.temperature,
+                        input_voltage: b.input_voltage,
+                        running_mode: b.running_mode,
+                        enabled: b.enabled,
+                        voltage_set: b.voltage_set,
+                        current_set: b.current_set,
+                        delivered: self.holds(&b),
+                        fresh: self.bank.is_none_or(|prev| prev.flag != b.flag),
+                        rejected: self.rejected,
+                    });
+                    self.bank = Some(b);
+                }
+                Err(e) if e.is_transient() => {
+                    self.rejected = self.rejected.saturating_add(1);
+                    warn!("PPS reading rejected ({} total): {}", self.rejected, e);
+                }
+                Err(e) => return Err(e),
+            },
+        }
+        Ok(())
+    }
 }
 
 pub async fn pps_loop(
@@ -183,66 +299,20 @@ pub async fn pps_loop(
     }
     link.ok();
 
-    let mut bank: Option<PpsBank> = None;
-    let mut written: Option<(f32, f32)> = None;
-    let mut rejected: u32 = 0;
+    let mut mirror = Mirror::new();
     let mut ticker = Ticker::every(Duration::from_millis(PPS_SLOT_MS));
-    let mut slot: u32 = 0;
+    let mut next = 0;
     loop {
-        let sp = get_setpoint();
-        let result = match slot {
-            0 if disable_due(&sp, bank.as_ref()) => {
-                Some(pps.write_enable(false).await.map_err(|e| ("disable", e)))
+        let slot = SCHEDULE[next];
+        next = (next + 1) % SCHEDULE.len();
+        // Nothing due: no transaction, so no evidence about the link either way.
+        if let Some(t) = mirror.plan(slot, &get_setpoint()) {
+            match mirror.run(&mut pps, t, on_read).await {
+                Ok(()) => link.ok(),
+                Err(e) => link.failed(t.name(), &e),
             }
-            0 if sp.voltage.is_finite() && sp.current.is_finite() => {
-                let r = pps.write_setpoints(sp.voltage, sp.current).await;
-                if r.is_ok() {
-                    written = Some((sp.voltage, sp.current));
-                }
-                Some(r.map_err(|e| ("setpoints", e)))
-            }
-            2 if disable_due(&sp, bank.as_ref()) => {
-                Some(pps.write_enable(false).await.map_err(|e| ("disable", e)))
-            }
-            2 if enable_due(&sp, bank.as_ref(), written) => {
-                Some(pps.write_enable(true).await.map_err(|e| ("enable", e)))
-            }
-            1 | 3 => Some(match pps.read_bank().await {
-                Ok(b) => {
-                    on_read(&PpsReadings {
-                        voltage: b.voltage,
-                        current: b.current,
-                        temperature: b.temperature,
-                        input_voltage: b.input_voltage,
-                        running_mode: b.running_mode,
-                        enabled: b.enabled,
-                        voltage_set: b.voltage_set,
-                        current_set: b.current_set,
-                        delivered: holds(&b, written),
-                        fresh: bank.is_none_or(|prev| prev.flag != b.flag),
-                        rejected,
-                    });
-                    bank = Some(b);
-                    Ok(())
-                }
-                // The module answered: the link is fine, the sample is not.
-                Err(e) if e.is_transient() => {
-                    rejected = rejected.saturating_add(1);
-                    warn!("PPS reading rejected ({} total): {}", rejected, e);
-                    Ok(())
-                }
-                Err(e) => Err(("read", e)),
-            }),
-            // Nothing due in this slot: no transaction, so no evidence either way.
-            _ => None,
-        };
-        match result {
-            Some(Ok(())) => link.ok(),
-            Some(Err((op, e))) => link.failed(op, &e),
-            None => {}
         }
         link.summarize();
-        slot = (slot + 1) % SLOTS_PER_TICK;
         ticker.next().await;
     }
 }
