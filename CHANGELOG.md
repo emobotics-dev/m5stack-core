@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **I2C bus timeout 1 ms on both boards** (`BusCycles(400)`, was 20, ~50 us),
+  plus a 3 ms software deadline per transaction on fire27, so a stuck
+  transaction cannot hold the APP-core executor longer than that.
+
 - **`TouchButtons` judges each contact as a stroke, and a swipe is no key.**
   A key fired on whatever zone the finger was in at the poll that classified
   it, so a drag that started above the strip and crossed it, or started in it
