@@ -5,7 +5,7 @@ use esp_hal::{
     Blocking,
     dma::SpiDmaChannel,
     gpio::AnyPin,
-    i2c::master::{BusTimeout, Config as I2cConfig, I2c},
+    i2c::master::{BusTimeout, Config as I2cConfig, I2c, SoftwareTimeout},
     peripherals::{BT, PCNT, Peripherals, RMT, UART0, WIFI},
     spi::master::AnySpi,
     time::Rate,
@@ -99,7 +99,14 @@ impl Board {
             peripherals.I2C0,
             I2cConfig::default()
                 .with_frequency(Rate::from_khz(400))
-                .with_timeout(BusTimeout::BusCycles(20)),
+                // The PPS holds SCL 100-200 us while it copies its bank for a
+                // read (measured); 400 cycles = 1 ms, 5x that.
+                .with_timeout(BusTimeout::BusCycles(400))
+                // A transaction is <= ~1 ms; this caps how long the APP-core
+                // executor can spin on one that never completes.
+                .with_software_timeout(SoftwareTimeout::Transaction(
+                    esp_hal::time::Duration::from_millis(3),
+                )),
         )
         .expect("I2C0 init failed")
         .with_sda(AnyPin::from(peripherals.GPIO21))

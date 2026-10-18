@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Drives [`pps_loop`] against an empty bus, so the PPS path is testable here
-//! rather than only under a consumer's firmware (#78).
+//! Drives [`pps_loop`] against whatever is at 0x35, so the PPS path is
+//! testable here rather than only under a consumer's firmware (#78).
 //!
-//! No module needed: with nothing at 0x35 the absent-hardware path runs end to
-//! end. Expected output and its preconditions are on [`pps_loop`].
+//! No module needed: on an empty bus the loop probes once a second and logs a
+//! failing-link episode; it never returns. With a module fitted it logs every
+//! bank read.
 //!
-//! Read-only by construction — an all-`None` setpoint issues no I2C write, so
-//! this cannot command a supply that *is* fitted.
+//! Read-only by construction: a NaN setpoint and `enabled: None` issue no
+//! write, so this cannot command a supply that *is* fitted.
 #![no_std]
 #![no_main]
 #![feature(impl_trait_in_assoc_type)]
@@ -16,33 +17,31 @@
 mod common;
 
 use embassy_executor::Spawner;
-use embassy_time::{Duration, Timer};
 use m5stack_core::io::pps::{PpsReadings, PpsResources, PpsSetpoint, pps_loop};
 
 m5stack_core::app_desc!();
 
-/// The fast poll's only consumer here: print it, so the example shows the
-/// cadence difference between the protection input and the full cycle.
-fn on_input_voltage(v: f32) {
-    log::info!("Vin {:.3} V", v);
-}
-
 fn on_read(r: &PpsReadings) {
     log::info!(
-        "PPS out={:.3} V {:.3} A  in={:.3} V  temp={:.1} C  mode={:?}  rejected={}",
+        "PPS out={:.3} V {:.3} A  in={:.3} V  temp={:.1} C  mode={:?}  en={} set={:.3} V {:.3} A delivered={}  fresh={}  rejected={}",
         r.voltage,
         r.current,
         r.input_voltage,
         r.temperature,
         r.running_mode,
+        r.enabled,
+        r.voltage_set,
+        r.current_set,
+        r.delivered,
+        r.fresh,
         r.rejected
     );
 }
 
 fn get_setpoint() -> PpsSetpoint {
     PpsSetpoint {
-        current_limit: None,
-        voltage_limit: None,
+        voltage: f32::NAN,
+        current: f32::NAN,
         enabled: None,
     }
 }
@@ -55,19 +54,5 @@ async fn main(spawner: Spawner) {
 
     log::info!("probe_pps: driving pps_loop at 0x35 (no module needed)");
 
-    // Awaited, not spawned: the return is the observation.
-    pps_loop(
-        PpsResources { i2c },
-        on_read,
-        get_setpoint,
-        on_input_voltage,
-    )
-    .await;
-
-    log::info!("probe_pps: pps_loop returned - task stopped itself, as designed");
-
-    // Park: a capture that just stops cannot distinguish finished from died.
-    loop {
-        Timer::after(Duration::from_secs(60)).await;
-    }
+    pps_loop(PpsResources { i2c }, on_read, get_setpoint).await
 }

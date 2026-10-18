@@ -1,37 +1,32 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Programmable Power Supply (PPS) module driver (I2C 0x35).
+//! M5Stack PPS module (SKU U136) driver, I2C address 0x35.
 //!
-//! Custom I2C command/response protocol with single-byte command register
-//! followed by 1–4 byte payload. Voltage/current values are IEEE 754 f32 LE.
+//! The module serves one RAM register bank; reads auto-increment through it and
+//! writes land in it. The full map, who writes what, and the bus timing it was
+//! measured with are in `docs/pps-register-map.md`. This driver touches only
+//! `0x00..=0x1F`:
 //!
-//! Read register map:
-//!   0x00  ModuleId         2 bytes, u16 LE (always 0x1041, see `MODULE_ID`)
-//!   0x05  RunningMode      1 byte: 0=Off, 1=Voltage, 2=Current, 3=Unknown
-//!   0x07  DataFlag         1 byte -- phantom: never populated by the module
-//!                          firmware, never read by the vendor driver
-//!   0x08  ReadbackVoltage  4 bytes, f32 LE (volts)
-//!   0x0C  ReadbackCurrent  4 bytes, f32 LE (amps)
-//!   0x10  Temperature      4 bytes, f32 LE (°C)
-//!   0x14  InputVoltage     4 bytes, f32 LE (volts)
-//!   0x50  Address          1 byte
-//!   0x52  UID word 0       4 bytes
-//!   0x56  UID word 1       4 bytes
-//!   0x5A  UID word 2       4 bytes
+//! | Addr | Bytes | Register | Writer |
+//! |---|---|---|---|
+//! | 0x00 | 2 | module ID, always `0x1041` | module |
+//! | 0x04 | 1 | ENABLE, 0 = output off | host |
+//! | 0x05 | 1 | running mode 0 off / 1 CV / 2 CC | module, after it switched the output |
+//! | 0x07 | 1 | FLAG, +1 per measurement refresh (~16 Hz), wraps | module |
+//! | 0x08..=0x17 | 4 × f32 | output V, output A, °C, input V | module |
+//! | 0x18..=0x1F | 2 × f32 | voltage set, current set | host |
 //!
-//! Write register map:
-//!   0x04  Enable           1 byte: 0=disable, 1=enable
-//!   0x18  SetVoltage       4 bytes, f32 LE (volts)
-//!   0x1C  SetCurrent       4 bytes, f32 LE (amps)
+//! The module applies the setpoints whether or not the output is enabled, and
+//! does NOT reject out-of-range ones: the caller clamps.
 //!
-//! Hardware: M5Stack PPS module (SKU: U136)
-//! Ref: <https://docs.m5stack.com/en/unit/PPS>
-use esp_hal::{Async, i2c::master::I2c};
+//! Two bus properties shape every caller (measured, 2026-10-17): the module
+//! holds SCL for 100-200 us while it copies the bank for a read, and it NACKs a
+//! transaction addressed right after another one ended. See [`crate::io::pps`].
 use thiserror_no_std::Error;
 
 use crate::io::shared_i2c::SharedI2cBus;
 
 #[repr(u8)]
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum PpsRunningMode {
     Off = 0,
     Voltage = 1,
@@ -54,15 +49,6 @@ impl PpsRunningMode {
 
 #[derive(Debug, Error)]
 pub enum PpsError {
-    #[error("unknown error")]
-    Unknown,
-
-    #[error("Failed to read from PPS module")]
-    ReadError,
-
-    #[error("Command not implemented")]
-    UnsupportedCommand,
-
     /// Module answered correctly but had no measurement (NaN readback).
     /// Not a bus failure: it is healthy and will answer next cycle.
     #[error("PPS reported no valid measurement")]
@@ -71,6 +57,10 @@ pub enum PpsError {
     /// A finite reading outside any range the hardware can produce.
     #[error("PPS reading {0} outside the plausible range for {1}")]
     OutOfRange(f32, &'static str),
+
+    /// A running-mode byte the module firmware never writes.
+    #[error("PPS running mode {0} is not a known mode")]
+    BadMode(u8),
 
     /// Something answered at the PPS address, but it is not a PPS module.
     #[error("device reports module id {0:#06x}, not a PPS module")]
@@ -81,16 +71,21 @@ pub enum PpsError {
 }
 
 impl PpsError {
-    /// Answered coherently, just no usable reading. Kept off the
-    /// consecutive-error budget, which exists to shut down a dead bus.
+    /// The module answered, just not with a usable reading: the link is fine.
     pub fn is_transient(&self) -> bool {
-        matches!(self, PpsError::NotReady | PpsError::OutOfRange(..))
+        matches!(
+            self,
+            PpsError::NotReady | PpsError::OutOfRange(..) | PpsError::BadMode(_)
+        )
     }
 }
 
 /// Module ID at registers 0x00/0x01, hardcoded by the module's own firmware
 /// (<https://github.com/m5stack/M5Module-PPS-Internal-FW> `Core/Src/i2c_comm.c`).
 pub const MODULE_ID: u16 = 0x1041;
+
+/// The module's I2C address as shipped.
+pub const ADDRESS: u8 = 0x35;
 
 /// Plausibility bounds: reject only what the hardware cannot produce, never
 /// application limits. A tighter bound would eventually drop a real reading.
@@ -111,128 +106,50 @@ fn checked(value: f32, range: (f32, f32), what: &'static str) -> Result<f32, Pps
     Ok(value)
 }
 
-type I2cType = I2c<'static, Async>;
+const REG_MODULE_ID: u8 = 0x00;
+const REG_ENABLE: u8 = 0x04;
+const REG_VOUT_SET: u8 = 0x18;
+/// First and length of the bank [`PpsDriver::read_bank`] reads: ENABLE..=IOUT set.
+const BANK_FIRST: u8 = REG_ENABLE;
+const BANK_LEN: usize = 0x20 - BANK_FIRST as usize;
 
-#[allow(dead_code)]
-enum ReadCommand {
-    ModuleId,
-    GetRunningMode,
-    GetDataFlag,
-    ReadbackVoltage,
-    ReadbackCurrent,
-    GetTemperature,
-    GetInputVoltage,
-    GetAddress,
-    PsuUidW0,
-    PsuUidW1,
-    PsuUidW2,
+/// One read of `0x04..=0x1F`: the module's state and what it was last told.
+#[derive(Debug, Clone, Copy)]
+pub struct PpsBank {
+    /// ENABLE as the module holds it, i.e. the last value written.
+    pub enabled: bool,
+    pub running_mode: PpsRunningMode,
+    /// Measurement sequence number; advances on every refresh.
+    pub flag: u8,
+    pub voltage: f32,
+    pub current: f32,
+    pub temperature: f32,
+    pub input_voltage: f32,
+    /// The setpoints as the module holds them, i.e. the last values written.
+    pub voltage_set: f32,
+    pub current_set: f32,
 }
 
-pub enum ReadResult {
-    ModuleId(u16),
-    RunningMode(PpsRunningMode),
-    ReadbackVoltage(f32),
-    ReadbackCurrent(f32),
-    Temperature(f32),
-    InputVoltage(f32),
-}
-
-impl ReadCommand {
-    fn get_read_command(&self) -> (u8, usize) {
-        match self {
-            ReadCommand::ModuleId => (0x0, 2),
-            ReadCommand::GetRunningMode => (0x05, 1),
-            ReadCommand::GetDataFlag => (0x07, 1),
-            ReadCommand::ReadbackVoltage => (0x08, 4),
-            ReadCommand::ReadbackCurrent => (0x0c, 4),
-            ReadCommand::GetTemperature => (0x10, 4),
-            ReadCommand::GetInputVoltage => (0x14, 4),
-            ReadCommand::GetAddress => (0x50, 1),
-            ReadCommand::PsuUidW0 => (0x52, 4),
-            ReadCommand::PsuUidW1 => (0x56, 4),
-            ReadCommand::PsuUidW2 => (0x5a, 4),
-        }
-    }
-
-    fn evaluate_result(&self, buffer: &[u8; 4]) -> Result<ReadResult, PpsError> {
-        match self {
-            ReadCommand::ModuleId => Ok(ReadResult::ModuleId(
-                (buffer[1] as u16) << 8 | buffer[0] as u16,
-            )),
-            ReadCommand::GetRunningMode => Ok(ReadResult::RunningMode(
-                PpsRunningMode::from_u8(buffer[0]).ok_or(PpsError::Unknown)?,
-            )),
-            ReadCommand::ReadbackVoltage => Ok(ReadResult::ReadbackVoltage(checked(
-                f32::from_le_bytes(*buffer),
-                VOLTAGE_RANGE,
-                "readback voltage",
-            )?)),
-            ReadCommand::ReadbackCurrent => Ok(ReadResult::ReadbackCurrent(checked(
-                f32::from_le_bytes(*buffer),
-                CURRENT_RANGE,
-                "readback current",
-            )?)),
-            ReadCommand::GetTemperature => Ok(ReadResult::Temperature(checked(
-                f32::from_le_bytes(*buffer),
-                TEMPERATURE_RANGE,
-                "temperature",
-            )?)),
-            ReadCommand::GetInputVoltage => Ok(ReadResult::InputVoltage(checked(
-                f32::from_le_bytes(*buffer),
-                VOLTAGE_RANGE,
-                "input voltage",
-            )?)),
-            _ => Err(PpsError::UnsupportedCommand),
-        }
-    }
-
-    pub async fn receive_async(
-        self,
-        i2c: &mut I2cType,
-        address: u8,
-    ) -> Result<ReadResult, PpsError> {
-        let (cmd, bytes_to_read) = self.get_read_command();
-        let mut buffer = [0_u8; 4];
-        i2c.write_read_async(address, &[cmd], &mut buffer[..bytes_to_read])
-            .await?;
-        self.evaluate_result(&buffer)
-    }
-}
-
-#[derive(Debug)]
-enum WriteCommand {
-    ModuleEnable(bool),
-    SetVoltage(f32),
-    SetCurrent(f32),
-}
-
-impl WriteCommand {
-    fn get_write_command(&self, buffer: &mut [u8; 5]) -> usize {
-        match self {
-            WriteCommand::ModuleEnable(enable) => {
-                buffer[0] = 0x04;
-                buffer[1] = *enable as u8;
-                2
-            }
-            WriteCommand::SetVoltage(voltage) => {
-                buffer[0] = 0x18;
-                buffer[1..].copy_from_slice(voltage.to_le_bytes().as_slice());
-                5
-            }
-            WriteCommand::SetCurrent(current) => {
-                buffer[0] = 0x1c;
-                buffer[1..].copy_from_slice(current.to_le_bytes().as_slice());
-                5
-            }
-        }
-    }
-
-    pub async fn send_async(self, i2c: &mut I2cType, address: u8) -> Result<(), PpsError> {
-        debug!("send: {:?} to address 0x{:x}", self, address);
-        let mut buffer = [0x0_u8; 5];
-        let bytes_to_write = self.get_write_command(&mut buffer);
-        i2c.write_async(address, &buffer[..bytes_to_write]).await?;
-        Ok(())
+impl PpsBank {
+    /// Decode the bytes read from [`BANK_FIRST`].
+    fn decode(b: &[u8; BANK_LEN]) -> Result<Self, PpsError> {
+        let at = |reg: usize| reg - BANK_FIRST as usize;
+        let f = |reg: usize| {
+            let i = at(reg);
+            f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+        };
+        let mode = b[at(0x05)];
+        Ok(Self {
+            enabled: b[at(0x04)] != 0,
+            running_mode: PpsRunningMode::from_u8(mode).ok_or(PpsError::BadMode(mode))?,
+            flag: b[at(0x07)],
+            voltage: checked(f(0x08), VOLTAGE_RANGE, "readback voltage")?,
+            current: checked(f(0x0C), CURRENT_RANGE, "readback current")?,
+            temperature: checked(f(0x10), TEMPERATURE_RANGE, "temperature")?,
+            input_voltage: checked(f(0x14), VOLTAGE_RANGE, "input voltage")?,
+            voltage_set: f(0x18),
+            current_set: f(0x1C),
+        })
     }
 }
 
@@ -246,108 +163,48 @@ impl PpsDriver {
         Self { i2c, address }
     }
 
-    pub async fn set_current(&mut self, current: f32) -> Result<&mut Self, PpsError> {
-        let cmd = WriteCommand::SetCurrent(current);
-        debug!("set current {}, sending command: {:?}", current, cmd);
+    async fn read(&self, first: u8, buf: &mut [u8]) -> Result<(), PpsError> {
         let mut bus = self.i2c.lock().await;
-        cmd.send_async(&mut bus, self.address).await?;
-        Ok(self)
+        bus.write_read_async(self.address, &[first], buf).await?;
+        Ok(())
     }
 
-    pub async fn set_voltage(&mut self, voltage: f32) -> Result<&mut Self, PpsError> {
-        let cmd = WriteCommand::SetVoltage(voltage);
+    async fn write(&self, bytes: &[u8]) -> Result<(), PpsError> {
         let mut bus = self.i2c.lock().await;
-        cmd.send_async(&mut bus, self.address).await?;
-        Ok(self)
-    }
-
-    pub async fn enable(&mut self, enabled: bool) -> Result<&mut Self, PpsError> {
-        let cmd = WriteCommand::ModuleEnable(enabled);
-        let mut bus = self.i2c.lock().await;
-        cmd.send_async(&mut bus, self.address).await?;
-        Ok(self)
-    }
-
-    pub async fn get_running_mode(&mut self) -> Result<PpsRunningMode, PpsError> {
-        let mut bus = self.i2c.lock().await;
-        match ReadCommand::GetRunningMode
-            .receive_async(&mut bus, self.address)
-            .await?
-        {
-            ReadResult::RunningMode(mode) => Ok(mode),
-            _ => Err(PpsError::ReadError),
-        }
-    }
-
-    pub async fn get_voltage(&mut self) -> Result<f32, PpsError> {
-        let mut bus = self.i2c.lock().await;
-        match ReadCommand::ReadbackVoltage
-            .receive_async(&mut bus, self.address)
-            .await?
-        {
-            ReadResult::ReadbackVoltage(voltage) => Ok(voltage),
-            _ => Err(PpsError::ReadError),
-        }
-    }
-
-    pub async fn get_current(&mut self) -> Result<f32, PpsError> {
-        let mut bus = self.i2c.lock().await;
-        match ReadCommand::ReadbackCurrent
-            .receive_async(&mut bus, self.address)
-            .await?
-        {
-            ReadResult::ReadbackCurrent(current) => Ok(current),
-            _ => Err(PpsError::ReadError),
-        }
-    }
-
-    pub async fn get_temperature(&mut self) -> Result<f32, PpsError> {
-        let mut bus = self.i2c.lock().await;
-        match ReadCommand::GetTemperature
-            .receive_async(&mut bus, self.address)
-            .await?
-        {
-            ReadResult::Temperature(temp) => Ok(temp),
-            _ => Err(PpsError::ReadError),
-        }
-    }
-
-    pub async fn get_input_voltage(&mut self) -> Result<f32, PpsError> {
-        let mut bus = self.i2c.lock().await;
-        match ReadCommand::GetInputVoltage
-            .receive_async(&mut bus, self.address)
-            .await?
-        {
-            ReadResult::InputVoltage(voltage) => Ok(voltage),
-            _ => Err(PpsError::ReadError),
-        }
-    }
-
-    /// Read the module ID (0x00/0x01).
-    pub async fn get_module_id(&mut self) -> Result<u16, PpsError> {
-        let mut bus = self.i2c.lock().await;
-        match ReadCommand::ModuleId
-            .receive_async(&mut bus, self.address)
-            .await?
-        {
-            ReadResult::ModuleId(id) => Ok(id),
-            _ => Err(PpsError::ReadError),
-        }
+        bus.write_async(self.address, bytes).await?;
+        Ok(())
     }
 
     /// Confirm the right device is answering. [`MODULE_ID`] does not depend on
-    /// a conversion, so it validates address, framing and byte order -- but not
-    /// sample validity, which is [`checked`]'s job on every read.
+    /// a conversion, so it validates address, framing and byte order.
     pub async fn probe(&mut self) -> Result<u16, PpsError> {
-        let id = self.get_module_id().await?;
+        let mut b = [0_u8; 2];
+        self.read(REG_MODULE_ID, &mut b).await?;
+        let id = u16::from_le_bytes(b);
         if id != MODULE_ID {
-            warn!(
-                "PPS at {:#04x} reports id {:#06x}, expected {:#06x}",
-                self.address, id, MODULE_ID
-            );
             return Err(PpsError::WrongDevice(id));
         }
-        info!("PPS module id {:#06x} at address {:#04x}", id, self.address);
         Ok(id)
+    }
+
+    /// `0x04..=0x1F` in one transaction: state, measurements and setpoints.
+    pub async fn read_bank(&mut self) -> Result<PpsBank, PpsError> {
+        let mut b = [0_u8; BANK_LEN];
+        self.read(BANK_FIRST, &mut b).await?;
+        PpsBank::decode(&b)
+    }
+
+    /// Voltage and current setpoints in one 8-byte write. Not range-checked
+    /// here, and the module does not check either: the caller clamps.
+    pub async fn write_setpoints(&mut self, voltage: f32, current: f32) -> Result<(), PpsError> {
+        let mut b = [0_u8; 9];
+        b[0] = REG_VOUT_SET;
+        b[1..5].copy_from_slice(&voltage.to_le_bytes());
+        b[5..9].copy_from_slice(&current.to_le_bytes());
+        self.write(&b).await
+    }
+
+    pub async fn write_enable(&mut self, enabled: bool) -> Result<(), PpsError> {
+        self.write(&[REG_ENABLE, enabled as u8]).await
     }
 }

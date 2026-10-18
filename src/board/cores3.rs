@@ -406,7 +406,8 @@ impl Board {
             peripherals.I2C0,
             I2cConfig::default()
                 .with_frequency(Rate::from_khz(400))
-                .with_timeout(BusTimeout::BusCycles(20))
+                // 1 ms: the PPS holds SCL 100-200 us for a read (see fire27).
+                .with_timeout(BusTimeout::BusCycles(400))
                 // Bound async transactions: without a software timeout the
                 // deadline is None, so a stuck/NACKing transaction loops
                 // forever in esp-hal's `check_all_commands_done` yield_now

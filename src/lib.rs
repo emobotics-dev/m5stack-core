@@ -29,7 +29,9 @@
 //! `psram`/`app-desc`/`identity`, `console-serial`, `panic-handler`, and
 //! `multicore` are orthogonal opt-ins. See the README for the full feature
 //! matrix and usage examples.
-#![no_std]
+// `no_std` except for host tests: only the hardware-free modules build there
+// (everything touching the chip is gated on `target_os = "none"` below).
+#![cfg_attr(not(test), no_std)]
 // `#[embassy_executor::task]` expands to an associated-type `impl Trait`. Only
 // the two tasks need it — `console::drain_task` and `wifi::sta::wifi_task` — so
 // gating on their features keeps every other build free of an unused-feature
@@ -54,8 +56,10 @@
 // (esp-hal still under-constrains it to ~0.1 while calling newer APIs). Referenced
 // here so the pin in Cargo.toml survives `cargo package` rather than being
 // dropped as an unused dependency.
+#[cfg(target_os = "none")]
 use esp_rom_sys as _;
 
+#[cfg(target_os = "none")]
 #[macro_use]
 mod fmt;
 
@@ -73,7 +77,9 @@ macro_rules! must_spawn {
     };
 }
 
+#[cfg(target_os = "none")]
 pub mod board;
+#[cfg(target_os = "none")]
 pub mod driver;
 pub mod io;
 #[cfg(feature = "heap")]

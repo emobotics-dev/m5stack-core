@@ -8,6 +8,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The PPS link answers on every tick.** `pps_loop` runs one transaction per
+  25 ms slot, four per 100 ms tick: write the setpoints, read the bank
+  `0x04..=0x1F`, write ENABLE only on mismatch, read the bank. A command reaches
+  the module within a tick (was up to 500 ms), a reading is at most 50 ms old
+  (was 500 ms, 100 ms for the input voltage), and every write is verified by
+  readback. Two measured causes of missed polls are gone: a 50 us SCL timeout
+  shorter than the module's 100-200 us clock stretch, and transactions issued
+  back to back, which the module NACKs. The loop never retires; a failing link
+  is logged as an episode, and a once-a-minute `PPS link: <n> transactions,
+  <m> failed` line proves a quiet log means a live link. ENABLE = 1 is written only once the module holds the
+  commanded setpoints. Breaking: `PpsSetpoint` is `{ voltage, current: f32
+  (NaN = do not write), enabled: Option<bool> }`, `PpsReadings` gains
+  `enabled`, `voltage_set`, `current_set`, `fresh`, `pps_loop` drops
+  `on_input_voltage` and returns `!`, and the per-register driver getters and
+  setters are replaced by `read_bank`, `write_setpoints`, `write_enable`.
+  Register map: `docs/pps-register-map.md`.
+- **The library has host tests for its hardware-free modules.** esp-*
+  dependencies are target-only and chip modules are gated on
+  `target_os = "none"`, so `cargo test --lib --target <host>` builds just the
+  pure code; CI runs it natively and under Miri. First user: the PPS slot
+  planner (`io::pps_plan`, 8 tests).
+- **I2C bus timeout 1 ms on both boards** (`BusCycles(400)`, was 20, ~50 us),
+  plus a 3 ms software deadline per transaction on fire27, so a stuck
+  transaction cannot hold the APP-core executor longer than that.
+
 - **`TouchButtons` judges each contact as a stroke, and a swipe is no key.**
   A key fired on whatever zone the finger was in at the poll that classified
   it, so a drag that started above the strip and crossed it, or started in it
