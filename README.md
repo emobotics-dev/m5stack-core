@@ -510,7 +510,8 @@ pipeline AND the per-target hardware. No `esp-println`/`esp-backtrace`/RTT.
   `"info,m5stack_core::io::pps=debug"`) applied per module. The bare directive
   is the common case and is answered by one relaxed load, so a production
   `"info"` costs what it did before per-module filtering existed.
-- **`markers`** — `PANIC` / `CONSOLE_DROP` / `PREV_PANIC`, the **stable** strings
+- **`markers`** — `PANIC` / `CONSOLE_DROP` / `CONSOLE_SHED` / `CONSOLE_TRUNC` /
+  `PREV_PANIC`, the **stable** strings
   the HIL crash detector greps; treat as contract.
 - **`on_panic(&PanicInfo) -> !`** — writes an RTC-persistent breadcrumb
   (`{file, message digest}`) *before* a best-effort transport print, then halts
@@ -522,7 +523,10 @@ pipeline AND the per-target hardware. No `esp-println`/`esp-backtrace`/RTT.
 - **`send_line(Arguments)`** — back-pressuring bulk-dump emit (the `:cat`
   read-back) and the **R10 injection point**: a control crate defines its own
   `LineSink` trait and the binary forwards to `send_line`, so the trait never
-  enters the BSP.
+  enters the BSP. Formatted into the 352 B line buffer like `log!`.
+
+A `log!` or `send_line` line longer than the 352 B buffer is cut at a character
+boundary and ends in ` [CONSOLE-TRUNC]`.
 
 With the **`console-serial`** feature off (R9), the transport compiles out
 entirely: `log!` is a no-op into the ring, `install` only registers the backend,

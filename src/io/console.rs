@@ -15,15 +15,12 @@
 //! USB-Serial-JTAG CDC. `setup` does NOT make the fire27 TX async — `into_async()`
 //! binds the IRQ to the *calling* core, so the binary does it from `main` (PRO).
 //!
-//! The firmware's `alternator_regulator::logger::cat_line` calls [`send_line`]
-//! for the `:cat` dump. Unlike `log!()`, [`send_line`] is **back-pressuring**:
+//! The firmware's `:cat` dump goes through [`send_line`]. Unlike `log!()`, it
+//! is **back-pressuring**:
 //! it awaits ring space before writing, so a fast read-back self-paces to the TX
 //! drain rate. That is lossless only because the log path *sheds* rather than
 //! overwrites — reserving space does not protect bytes already queued, and while
 //! it did overwrite, a concurrent `log!()` cut dump records in half.
-//! alternator-regulator depends
-//! on this crate ONLY for that — optional + esp-hal-gated, so host builds never
-//! pull it.
 
 use core::cell::RefCell;
 use core::fmt::Write as _;
@@ -35,6 +32,8 @@ use embassy_sync::signal::Signal;
 use embedded_io_async::Write as _;
 use esp_hal::ram;
 use heapless::String;
+
+use super::console_line::{self, LINE_CAP};
 
 #[cfg(all(feature = "fire27", feature = "console-serial"))]
 mod imp {
@@ -198,9 +197,6 @@ pub enum SerialResources {}
 /// panic plus the immediate pre-failure context. Bump if `esp-backtrace` is
 /// ever wired up (a trace would add several KB).
 const RING_SIZE: usize = 4096;
-/// Per-line stack-format buffer. Largest record is the `[hil-cat]` CSV dump
-/// (≈ 320 B + prefix + CRLF).
-const LINE_CAP: usize = 352;
 
 /// Byte ring with overwrite-on-full. Single struct held inside the mutex.
 struct Ring {
@@ -349,26 +345,10 @@ static DRAIN_SIGNAL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// has freed space. The non-blocking hot log path ([`push_line`]) ignores it.
 static SPACE_SIGNAL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-/// Stack-format a line with a `[SSSSS.mmm LEVEL ] msg\r\n` header. Formats
-/// WITHOUT the CRLF first, then guarantees termination so an over-long record is
-/// truncated-but-terminated, never merged into the next (which would corrupt the
-/// `[hil-cat]` CSV dump).
+/// Format a line stamped now; see [`console_line::format_line`].
 fn format_line(level: &str, args: core::fmt::Arguments<'_>) -> String<LINE_CAP> {
     let now = embassy_time::Instant::now();
-    let mut line: String<LINE_CAP> = String::new();
-    let _ = write!(
-        line,
-        "[{:05}.{:03} {:<5}] {}",
-        now.as_secs(),
-        now.as_millis() % 1000,
-        level,
-        args
-    );
-    while line.len() + 2 > LINE_CAP {
-        let _ = line.pop();
-    }
-    let _ = line.push_str("\r\n");
-    line
+    console_line::format_line(now.as_secs(), now.as_millis(), level, args)
 }
 
 /// Format + push a line into the ring, signal the drain. O(1) on the caller
@@ -568,6 +548,9 @@ pub mod markers {
     /// not stability of a contract — when what a marker asserts changes, the
     /// marker has to change with it.
     pub const CONSOLE_SHED: &str = "[CONSOLE-SHED";
+    /// Ends a log line cut at the line buffer (see [`super::console_line`]).
+    /// The kept part is real; what followed it is gone.
+    pub const CONSOLE_TRUNC: &str = "[CONSOLE-TRUNC]";
     /// Logged once at boot when a previous-run panic breadcrumb is read back.
     pub const PREV_PANIC: &str = "[bc] previous panic";
     /// Logged once at boot by [`super::install`] (the `app-desc` feature) —

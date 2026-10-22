@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **An over-long log argument is no longer dropped without a trace.** A line
+  is formatted into a 352 B buffer, and `heapless::String` refuses a `{}`
+  argument that does not fit whole, so the argument vanished and the error was
+  discarded: `[csv-hdr] ` arrived with nothing after it. The line is now cut at
+  the last character that fits and ends in ` [CONSOLE-TRUNC]`
+  (`markers::CONSOLE_TRUNC`). The formatter moved to `io::console_line`, which
+  builds and is tested on the host.
+
 ### Changed
 
 - **The PPS link answers on every tick.** `pps_loop` runs one transaction per
