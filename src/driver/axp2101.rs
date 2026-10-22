@@ -4,8 +4,8 @@
 //! Only DLDO1 (backlight), battery voltage ADC, VBUS detection and soft
 //! power-off are used.
 //!
-//! Register map (verified against XPowersLib / CircuitPython_AXP2101):
-//!   0x00  Power status    bit 3 = VBUS present
+//! Register map (XPowersLib `isVbusGood`, M5Unified `isVBUS`):
+//!   0x00  Power status    bit 5 = VBUS good (bit 3 is battery-connected)
 //!   0x10  Common config   bit 0 = soft power-off (also PWRON-shut / PWROK / discharge)
 //!   0x34  VBAT ADC high   bits[5:0] = high 6 bits of 14-bit reading (1 mV/LSB)
 //!   0x35  VBAT ADC low    bits[7:0] = low 8 bits
@@ -29,7 +29,7 @@ const DLDO1_VOL_MIN_MV: u16 = 500;
 const DLDO1_VOL_MAX_MV: u16 = 3400;
 const DLDO1_VOL_STEP_MV: u16 = 100;
 const DLDO1_EN_BIT: u8 = 0x80; // bit 7
-const VBUS_PRESENT_BIT: u8 = 0x08; // bit 3
+const VBUS_GOOD_BIT: u8 = 0x20; // bit 5
 const VBAT_ADC_EN_BIT: u8 = 0x01; // REG 0x30 bit 0 = battery-voltage ADC
 const SOFT_PWROFF_BIT: u8 = 0x01; // REG 0x10 bit 0
 
@@ -147,6 +147,6 @@ impl Axp2101Driver {
     /// Returns true if VBUS (USB power) is present.
     pub async fn vbus_present(&mut self) -> Result<bool, Axp2101Error> {
         let status = self.read_reg(REG_PWR_STATUS).await?;
-        Ok(status & VBUS_PRESENT_BIT != 0)
+        Ok(status & VBUS_GOOD_BIT != 0)
     }
 }

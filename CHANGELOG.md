@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`Axp2101Driver::vbus_present` reports VBUS, not the battery.** It tested
+  status bit 3, which is battery-connected; VBUS good is bit 5 (XPowersLib
+  `isVbusGood`, M5Unified `isVBUS`). A CoreS3 with a cell read "USB" on battery
+  and the example's 5 V-rail guard, copied from M5Unified, decided on the
+  battery flag.
+
 - **An over-long log argument is no longer dropped without a trace.** A line
   is formatted into a 352 B buffer, and `heapless::String` refuses a `{}`
   argument that does not fit whole, so the argument vanished and the error was
