@@ -5,10 +5,20 @@
 
 #[cfg(feature = "cores3")]
 pub mod cores3;
+#[cfg(feature = "cores3")]
+pub use cores3::usb_powered;
+/// What [`usb_powered`] fails with on this board: its PMIC's error.
+#[cfg(feature = "cores3")]
+pub type PmicError = crate::driver::axp2101::Axp2101Error;
 #[cfg(feature = "display")]
 pub mod display;
 #[cfg(feature = "fire27")]
 pub mod fire27;
+#[cfg(feature = "fire27")]
+pub use fire27::usb_powered;
+/// What [`usb_powered`] fails with on this board: its PMIC's error.
+#[cfg(feature = "fire27")]
+pub type PmicError = crate::driver::ip5306::Ip5306Error;
 #[cfg(feature = "multicore")]
 mod multicore;
 #[cfg(feature = "multicore")]

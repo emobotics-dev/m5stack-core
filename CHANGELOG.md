@@ -24,6 +24,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`board::usb_powered(i2c)`**: whether USB powers the board, from the PMIC
+  (IP5306 on Fire27, AXP2101 VBUS-good on CoreS3), with `board::PmicError`, so
+  an application tells a bench from an installed unit without naming either
+  chip.
+
 - **`console::send_record(&str)`** writes one line of any length up to the
   ring, whole, back-pressured like `send_line`: for data records that must not
   be cut. Consumers had been splitting them into continuation lines to get past
