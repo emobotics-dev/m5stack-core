@@ -189,6 +189,11 @@ pub async fn power_off(i2c: &'static SharedI2cBus) -> Result<(), Axp2101Error> {
     Axp2101Driver::new(i2c, AXP2101_ADDR).power_off().await
 }
 
+/// Whether USB is powering the board: the AXP2101's VBUS-good flag.
+pub async fn usb_powered(i2c: &'static SharedI2cBus) -> Result<bool, Axp2101Error> {
+    Axp2101Driver::new(i2c, AXP2101_ADDR).vbus_present().await
+}
+
 /// Switch the panel backlight (AXP2101 DLDO1) on or off.
 ///
 /// One function rather than a pair, because both directions are the same write

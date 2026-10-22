@@ -14,7 +14,9 @@ use esp_hal::{
 
 use crate::board::spi2::Spi2Resources;
 use crate::board::{SoftwareInterrupts, SystemResources};
+use crate::driver::ip5306::{IP5306_ADDR, Ip5306Driver, Ip5306Error};
 use crate::io::buttons::ButtonResources;
+use crate::io::shared_i2c::SharedI2cBus;
 
 /// External M5-Bus pins the BSP does not claim for on-board functions. What
 /// hangs off them (1-Wire sensors, RPM pickups, ...) is application wiring.
@@ -160,4 +162,11 @@ impl Board {
             system,
         }
     }
+}
+
+/// Whether USB is powering the board: IP5306 READ0 bit 3, set while VBUS feeds
+/// the charger. Measured both ways on a Fire v2.7: set on USB without a
+/// battery, clear on M-Bus 5 V with USB pulled.
+pub async fn usb_powered(i2c: &'static SharedI2cBus) -> Result<bool, Ip5306Error> {
+    Ip5306Driver::new(i2c, IP5306_ADDR).is_charging().await
 }

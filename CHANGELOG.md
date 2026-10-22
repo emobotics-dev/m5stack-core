@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`Axp2101Driver::vbus_present` reports VBUS, not the battery.** It tested
+  status bit 3, which is battery-connected; VBUS good is bit 5 (XPowersLib
+  `isVbusGood`, M5Unified `isVBUS`). A CoreS3 with a cell read "USB" on battery
+  and the example's 5 V-rail guard, copied from M5Unified, decided on the
+  battery flag.
+
 - **An over-long log argument is no longer dropped without a trace.** A line
   is formatted into a 352 B buffer, and `heapless::String` refuses a `{}`
   argument that does not fit whole, so the argument vanished and the error was
@@ -17,6 +23,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   builds and is tested on the host.
 
 ### Added
+
+- **`board::usb_powered(i2c)`**: whether USB powers the board, from the PMIC
+  (IP5306 on Fire27, AXP2101 VBUS-good on CoreS3), with `board::PmicError`, so
+  an application tells a bench from an installed unit without naming either
+  chip.
 
 - **`console::send_record(&str)`** writes one line of any length up to the
   ring, whole, back-pressured like `send_line`: for data records that must not
