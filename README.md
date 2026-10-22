@@ -524,6 +524,10 @@ pipeline AND the per-target hardware. No `esp-println`/`esp-backtrace`/RTT.
   read-back) and the **R10 injection point**: a control crate defines its own
   `LineSink` trait and the binary forwards to `send_line`, so the trait never
   enters the BSP. Formatted into the 352 B line buffer like `log!`.
+- **`send_record(&str) -> Result<(), RecordError>`** — one whole line of any
+  length up to the ring, back-pressured, never truncated: for data records (CSV
+  rows, file dumps). `Err` only for a line that cannot fit the ring or holds a
+  CR/LF — nothing is written then.
 
 A `log!` or `send_line` line longer than the 352 B buffer is cut at a character
 boundary and ends in ` [CONSOLE-TRUNC]`.

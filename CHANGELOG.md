@@ -16,6 +16,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`markers::CONSOLE_TRUNC`). The formatter moved to `io::console_line`, which
   builds and is tested on the host.
 
+### Added
+
+- **`console::send_record(&str)`** writes one line of any length up to the
+  ring, whole, back-pressured like `send_line`: for data records that must not
+  be cut. Consumers had been splitting them into continuation lines to get past
+  the line buffer.
+
 ### Changed
 
 - **The PPS link answers on every tick.** `pps_loop` runs one transaction per

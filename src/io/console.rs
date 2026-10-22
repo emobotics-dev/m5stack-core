@@ -15,8 +15,9 @@
 //! USB-Serial-JTAG CDC. `setup` does NOT make the fire27 TX async — `into_async()`
 //! binds the IRQ to the *calling* core, so the binary does it from `main` (PRO).
 //!
-//! The firmware's `:cat` dump goes through [`send_line`]. Unlike `log!()`, it
-//! is **back-pressuring**:
+//! Data records (the firmware's `:cat` dump, CSV mirror) go through
+//! [`send_record`], whole and of any length up to the ring. Like [`send_line`]
+//! and unlike `log!()`, it is **back-pressuring**:
 //! it awaits ring space before writing, so a fast read-back self-paces to the TX
 //! drain rate. That is lossless only because the log path *sheds* rather than
 //! overwrites — reserving space does not protect bytes already queued, and while
@@ -667,6 +668,51 @@ pub async fn send_line(args: core::fmt::Arguments<'_>) {
         // Ring full — wait for the drain to free space, then retry. (No lost
         // wakeup: SPACE_SIGNAL latches, so a signal between the check above and
         // this wait still wakes us.)
+        SPACE_SIGNAL.wait().await;
+    }
+}
+
+/// Why [`send_record`] refused a record. Nothing was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordError {
+    /// Header + text + CRLF exceed the ring, so it could never fit whole.
+    TooLong(usize),
+    /// The text holds a CR or LF and would read as several lines.
+    LineBreak,
+}
+
+/// One whole line of any length up to the ring, back-pressured like
+/// [`send_line`]: for data records (CSV rows, file dumps) that must arrive
+/// complete. No line buffer — header, `text` and CRLF go into the ring in one
+/// critical section once there is room for all of it, so no other line can
+/// land inside the record and nothing is truncated.
+pub async fn send_record(text: &str) -> Result<(), RecordError> {
+    if text.bytes().any(|b| b == b'\r' || b == b'\n') {
+        return Err(RecordError::LineBreak);
+    }
+    let now = embassy_time::Instant::now();
+    let head = console_line::header(now.as_secs(), now.as_millis(), "INFO ");
+    let len = head.len() + text.len() + 2;
+    if len > RING_SIZE {
+        return Err(RecordError::TooLong(len));
+    }
+    loop {
+        let wrote = RING.lock(|r| {
+            let mut r = r.borrow_mut();
+            if r.free() >= len {
+                r.write(head.as_bytes());
+                r.write(text.as_bytes());
+                r.write(b"\r\n");
+                true
+            } else {
+                false
+            }
+        });
+        if wrote {
+            DRAIN_SIGNAL.signal(());
+            return Ok(());
+        }
+        // As in `send_line`: SPACE_SIGNAL latches, so no lost wakeup.
         SPACE_SIGNAL.wait().await;
     }
 }
