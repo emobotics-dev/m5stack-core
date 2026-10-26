@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`BleRadio::with_use(bt, BleUse { advertise, connections })`** sizes the
+  BT controller for an advertiser and connections beside the scan. ESP32-S3
+  feeds `max_connections` to `ble_max_act`, one slot pool for the scan, every
+  advertising set and every connection; the scan-only `new` leaves no slot, so
+  every `LE Set Advertising Parameters` failed with HCI Memory Capacity
+  Exceeded. `new` is unchanged.
+
 ### Fixed
 
 - **`Axp2101Driver::vbus_present` reports VBUS, not the battery.** It tested

@@ -25,6 +25,33 @@ pub struct BleRadio {
     pub ble_connector: BleConnector<'static>,
 }
 
+/// What the stack runs on the controller at once, beyond its scan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BleUse {
+    /// An advertising set next to the scan.
+    pub advertise: bool,
+    /// Simultaneous connections.
+    pub connections: u8,
+}
+
+impl BleUse {
+    /// esp-radio's `max_connections` for this use. ESP32 feeds it to
+    /// `ble_max_conn`, ESP32-S3 to `ble_max_act`: one pool for the scan, every
+    /// advertising set and every connection, so an advert needs its own slot.
+    pub const fn max_connections(self) -> u8 {
+        let connections = if self.connections == 0 {
+            1
+        } else {
+            self.connections
+        };
+        if cfg!(feature = "cores3") {
+            1 + self.advertise as u8 + self.connections
+        } else {
+            connections
+        }
+    }
+}
+
 impl BleRadio {
     /// Initialize BLE in scan-only mode with minimal buffer footprint.
     ///
@@ -40,6 +67,13 @@ impl BleRadio {
     /// 10-entry duplicate-filter (the spec minimum, range 10–1000), this
     /// frees ~10 KB on ESP32-S3 and a smaller amount on ESP32.
     pub fn new(bt: BT<'static>) -> Result<Self, RadioError> {
+        Self::with_use(bt, BleUse::default())
+    }
+
+    /// Like [`new`](Self::new), sized for `ble_use` on top of the scan. On
+    /// ESP32-S3 an advertiser on the scan-only controller gets HCI Memory
+    /// Capacity Exceeded from every `LE Set Advertising Parameters`.
+    pub fn with_use(bt: BT<'static>, ble_use: BleUse) -> Result<Self, RadioError> {
         // task_stack_size: BLE controller's own task stack (esp-radio default
         // is 4096 B). The HIL hit a stack-guard watchpoint in
         // `ld_sscan_frm_cbk` (controller's scan-frame callback): SP within
@@ -54,7 +88,7 @@ impl BleRadio {
         // already fails LVGL pool allocations on contiguity, not capacity.
         let cfg = Config::default()
             .with_task_priority(10)
-            .with_max_connections(1)
+            .with_max_connections(ble_use.max_connections())
             .with_scan_duplicate_list_count(10)
             .with_task_stack_size(10240);
         let ble_connector = BleConnector::new(bt, cfg)?;
