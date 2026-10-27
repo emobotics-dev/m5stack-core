@@ -27,11 +27,11 @@ use core::cell::RefCell;
 use core::fmt::Write as _;
 
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 #[cfg(feature = "console-serial")]
 use embedded_io_async::Write as _;
 use esp_hal::ram;
+use esp_sync::RawMutex;
 use heapless::String;
 
 use super::console_line::{self, LINE_CAP};
@@ -194,21 +194,21 @@ pub enum SerialResources {}
 
 // ---- byte-level ring buffer (target-agnostic) ----
 
-/// The ring + a CriticalSectionRawMutex so any task on any core can write
-/// safely. Lock scope is per-op (one memcpy + a few indices) — never held
-/// across an `.await`, never spans more than one log line.
-static RING: BlockingMutex<CriticalSectionRawMutex, RefCell<Ring>> =
-    BlockingMutex::new(RefCell::new(Ring::new()));
+/// The ring + its own lock so any task on any core can write safely. Lock
+/// scope is per-op (at most two memcpys + a few indices) — never held across an
+/// `.await`, never spans more than one record. Not the global critical
+/// section: a console write must not stall the other core's unrelated work.
+static RING: BlockingMutex<RawMutex, RefCell<Ring>> = BlockingMutex::new(RefCell::new(Ring::new()));
 
 /// Producer signal — woken after every ring write so the drain can resume
 /// when the ring was empty. Idempotent (multiple signals before a wait =
 /// one wait wakes); the drain reads everything it can per wakeup.
-static DRAIN_SIGNAL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static DRAIN_SIGNAL: Signal<RawMutex, ()> = Signal::new();
 
 /// Drain → producer signal — raised after every drain read so a *back-pressuring*
 /// producer ([`send_line`], the HIL `:cat` dump) can wake and retry once the ring
 /// has freed space. The non-blocking hot log path ([`push_line`]) ignores it.
-static SPACE_SIGNAL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static SPACE_SIGNAL: Signal<RawMutex, ()> = Signal::new();
 
 /// Format a line stamped now; see [`console_line::format_line`].
 fn format_line(level: &str, args: core::fmt::Arguments<'_>) -> String<LINE_CAP> {

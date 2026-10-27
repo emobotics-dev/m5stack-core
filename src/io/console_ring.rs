@@ -45,6 +45,10 @@ impl Ring {
     /// for the panic path, where getting the message out outranks whatever was
     /// queued. Ordinary logging goes through [`Ring::write_line`].
     pub(crate) fn write(&mut self, bytes: &[u8]) {
+        if bytes.len() <= self.free() {
+            self.append(bytes);
+            return;
+        }
         for &b in bytes {
             self.buf[self.head] = b;
             self.head = (self.head + 1) % RING_SIZE;
@@ -57,6 +61,18 @@ impl Ring {
                 self.full = true;
             }
         }
+    }
+
+    /// Copy `bytes`, which fit, in at most two slices: the lock is held for this.
+    fn append(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let first = bytes.len().min(RING_SIZE - self.head);
+        self.buf[self.head..self.head + first].copy_from_slice(&bytes[..first]);
+        self.buf[..bytes.len() - first].copy_from_slice(&bytes[first..]);
+        self.head = (self.head + bytes.len()) % RING_SIZE;
+        self.full = self.head == self.tail;
     }
 
     /// Append `bytes` only if the whole slice fits; otherwise drop it and count

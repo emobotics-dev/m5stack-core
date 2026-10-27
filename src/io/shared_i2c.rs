@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex};
+use embassy_sync::mutex::Mutex;
 use esp_hal::{Async, i2c::master::I2c};
+use esp_sync::RawMutex;
 
 /// Shared I2C bus for cooperative tasks on one core.
 ///
@@ -20,10 +21,11 @@ use esp_hal::{Async, i2c::master::I2c};
 /// compiler's to enforce: a consumer that tries to move the bus to another core
 /// gets a build error instead of silent, unchecked breakage.
 ///
-/// `CriticalSectionRawMutex` stays for the flag check, which must be safe
-/// against preemption from any context; the CS is not held across the I2C
-/// transaction (the guard is released at the next `.await`).
-pub struct SharedI2cBus(Mutex<CriticalSectionRawMutex, I2c<'static, Async>>);
+/// The lock's own flag check takes `esp_sync::RawMutex`: safe against
+/// preemption from any context, and per-instance rather than the global critical
+/// section. It is not held across the I2C transaction (the guard is released at
+/// the next `.await`).
+pub struct SharedI2cBus(Mutex<RawMutex, I2c<'static, Async>>);
 
 impl SharedI2cBus {
     pub const fn new(i2c: I2c<'static, Async>) -> Self {
@@ -33,7 +35,7 @@ impl SharedI2cBus {
     pub fn lock(
         &self,
     ) -> impl core::future::Future<
-        Output = embassy_sync::mutex::MutexGuard<'_, CriticalSectionRawMutex, I2c<'static, Async>>,
+        Output = embassy_sync::mutex::MutexGuard<'_, RawMutex, I2c<'static, Async>>,
     > {
         self.0.lock()
     }
