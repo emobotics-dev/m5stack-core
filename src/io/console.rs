@@ -602,13 +602,14 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
     // truncated line and an orphan tail. Emit only when TX is at a line start.
     let mut at_line_start = true;
     let mut last_drop_report = embassy_time::Instant::now();
-    let mut last_shed_report = embassy_time::Instant::now();
     loop {
-        // Read the next slice AND any overwrite count in one lock.
+        // In one lock: a shed gap the reader has reached, the next slice (which
+        // stops at the following gap), and any overwrite count.
         let (n, dropped, shed) = RING.lock(|r| {
             let mut r = r.borrow_mut();
+            let shed = r.take_shed();
             let n = r.read_and_consume(&mut scratch);
-            (n, r.take_dropped(), r.take_shed())
+            (n, r.take_dropped(), shed)
         });
         drop_accum = drop_accum.saturating_add(dropped);
         shed_accum = shed_accum.saturating_add(shed);
@@ -635,17 +636,14 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
                 last_drop_report = now;
             }
         }
-        // Shed lines get their OWN literal, rate-limited the same way. Bounded,
-        // intended loss — worth recording, not the same event as an overwrite.
+        // Shed lines get their OWN literal: bounded, intended loss, not an
+        // overwrite. Not rate-limited: the ring hands it over at the gap, one per
+        // shed episode, and delaying it would print it past the loss it marks.
         if shed_accum > 0 && at_line_start {
-            let now = embassy_time::Instant::now();
-            if n == 0 || (now - last_shed_report).as_millis() >= 250 {
-                let mut mark: String<48> = String::new();
-                let _ = write!(mark, "\r\n[CONSOLE-SHED {}B]\r\n", shed_accum);
-                let _ = tx.write_all(mark.as_bytes()).await;
-                shed_accum = 0;
-                last_shed_report = now;
-            }
+            let mut mark: String<48> = String::new();
+            let _ = write!(mark, "\r\n[CONSOLE-SHED {}B]\r\n", shed_accum);
+            let _ = tx.write_all(mark.as_bytes()).await;
+            shed_accum = 0;
         }
         if n == 0 {
             DRAIN_SIGNAL.wait().await;
