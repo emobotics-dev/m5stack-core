@@ -8,6 +8,34 @@
 /// gap the module needs before it answers the next one.
 pub const PPS_SLOT_MS: u64 = 25;
 
+/// The least time from the end of one transaction to the start of the next:
+/// the module NACKs one addressed right after another. A slot's transaction
+/// ends ~1 ms in, so on time the slot grid keeps this with room to spare.
+pub const PPS_MIN_GAP_MS: u64 = PPS_SLOT_MS - 2;
+
+/// When the next slot starts, in µs, given when this one started and when its
+/// transaction ended (`end == start` without one). On time that is the next
+/// grid point. Late, a stalled executor, it is a full [`PPS_MIN_GAP_MS`] after
+/// the end: missed slots are skipped, never run back to back to catch up.
+pub fn next_slot_start(start_us: u64, end_us: u64) -> u64 {
+    (start_us + PPS_SLOT_MS * 1000).max(end_us + PPS_MIN_GAP_MS * 1000)
+}
+
+/// Every this many ticks, the tick's second read becomes the [`Slot::Aux`]
+/// transaction: once a second at [`PPS_TICK_MS`] 100 ms.
+pub const AUX_EVERY_TICKS: u32 = 10;
+
+/// The slot at `index` of tick `tick`. With an auxiliary transaction, the
+/// second read of every [`AUX_EVERY_TICKS`]th tick is it, so it is spaced from
+/// the module's traffic like any other slot.
+pub fn slot_at(tick: u32, index: usize, aux: bool) -> Slot {
+    if aux && index == SCHEDULE.len() - 1 && tick % AUX_EVERY_TICKS == 0 {
+        Slot::Aux
+    } else {
+        SCHEDULE[index]
+    }
+}
+
 /// What a slot is for. A slot runs at most one transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -17,6 +45,8 @@ pub enum Slot {
     Read,
     /// Correct ENABLE if the bank disagrees with the setpoint.
     Enable,
+    /// Another device on the same bus, at its slot (see [`slot_at`]).
+    Aux,
 }
 
 /// One tick. Every write slot is followed by a read slot, so each write is
@@ -123,8 +153,55 @@ impl Planner {
                 })
             }
             Slot::Enable if self.enable_due(sp) => Some(Transaction::Enable(true)),
-            Slot::Command | Slot::Enable => None,
+            Slot::Command | Slot::Enable | Slot::Aux => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod spacing_tests {
+    use super::*;
+
+    const MS: u64 = 1000;
+
+    #[test]
+    fn on_time_the_grid_holds() {
+        assert_eq!(next_slot_start(0, 1 * MS), PPS_SLOT_MS * MS);
+        assert_eq!(next_slot_start(0, 0), PPS_SLOT_MS * MS, "an empty slot");
+    }
+
+    /// The defect this exists for: a stalled loop used to fire every missed
+    /// tick at once, back to back, which the module NACKs.
+    #[test]
+    fn late_skips_missed_slots_and_keeps_the_gap() {
+        // Woken 100 ms late: the transaction runs at 100 ms, ends at 101 ms.
+        let next = next_slot_start(0, 101 * MS);
+        assert_eq!(next, (101 + PPS_MIN_GAP_MS) * MS);
+        // And the grid resumes from there.
+        assert_eq!(next_slot_start(next, next + MS), next + PPS_SLOT_MS * MS);
+    }
+
+    #[test]
+    fn no_two_transactions_closer_than_the_gap() {
+        let mut start = 0;
+        for stall_ms in [0, 30, 0, 250, 1, 24, 26, 0] {
+            let end = start + stall_ms * MS + MS;
+            let next = next_slot_start(start, end);
+            assert!(next >= end + PPS_MIN_GAP_MS * MS, "stall {stall_ms} ms");
+            start = next;
+        }
+    }
+
+    #[test]
+    fn aux_takes_one_read_a_second_and_only_with_aux() {
+        let aux_slots: std::vec::Vec<(u32, usize)> = (0..20)
+            .flat_map(|tick| (0..SCHEDULE.len()).map(move |i| (tick, i)))
+            .filter(|&(tick, i)| slot_at(tick, i, true) == Slot::Aux)
+            .collect();
+        assert_eq!(aux_slots, [(0, 3), (10, 3)]);
+        assert!((0..20).all(|tick| (0..4).all(|i| slot_at(tick, i, false) != Slot::Aux)));
+        // The tick it replaces still reads once.
+        assert_eq!(slot_at(0, 1, true), Slot::Read);
     }
 }
 

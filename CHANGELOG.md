@@ -17,6 +17,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The PPS loop no longer runs transactions back to back.** It paced its
+  slots with a `Ticker`, which fires every missed period at once when the loop
+  is late, so an executor stall longer than a slot (25 ms) produced exactly
+  the back-to-back transactions the module NACKs. The failures kept the loop
+  late, and the PPS readings went stale for over 200 ms (seen in the field as
+  a 221 ms gap). A slot now starts on the grid when on time, and otherwise a
+  full `PPS_MIN_GAP_MS` after the previous transaction ended: a stall skips
+  slots. Pure, in `io::pps_plan::next_slot_start`, with host tests.
+
+### Changed
+
+- **`PpsResources` takes `on_usb_power: Option<fn(Option<bool>)>`**, the
+  board's USB-power read on the same bus. When set, the loop runs it once a
+  second in place of one tick's second bank read (`Slot::Aux`), so it is
+  spaced from the module's traffic like every other slot. Pass `None` to keep
+  the loop to the module alone.
+
 - **`Axp2101Driver::vbus_present` reports VBUS, not the battery.** It tested
   status bit 3, which is battery-connected; VBUS good is bit 5 (XPowersLib
   `isVbusGood`, M5Unified `isVBUS`). A CoreS3 with a cell read "USB" on battery
