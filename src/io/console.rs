@@ -27,14 +27,15 @@ use core::cell::RefCell;
 use core::fmt::Write as _;
 
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 #[cfg(feature = "console-serial")]
 use embedded_io_async::Write as _;
 use esp_hal::ram;
+use esp_sync::RawMutex;
 use heapless::String;
 
 use super::console_line::{self, LINE_CAP};
+use super::console_ring::{RING_SIZE, Ring};
 
 #[cfg(all(feature = "fire27", feature = "console-serial"))]
 mod imp {
@@ -193,158 +194,21 @@ pub enum SerialResources {}
 
 // ---- byte-level ring buffer (target-agnostic) ----
 
-/// Ring capacity. ~50 lines × 80 B = ~4 KB — same memory budget as the prior
-/// `Channel<Line, 12>` (~4.2 KB), and large enough to hold a message-only
-/// panic plus the immediate pre-failure context. Bump if `esp-backtrace` is
-/// ever wired up (a trace would add several KB).
-const RING_SIZE: usize = 4096;
-
-/// Byte ring with overwrite-on-full. Single struct held inside the mutex.
-struct Ring {
-    buf: [u8; RING_SIZE],
-    head: usize, // write position (next byte to be written)
-    tail: usize, // read position (next byte to be read)
-    full: bool,  // disambiguates empty vs full when head == tail
-    /// Bytes of whole log lines refused since the last drain read, because they
-    /// did not fit. Distinct from `dropped`: nothing queued was harmed, the
-    /// console simply shed load. Kept separate so the two cannot be confused by
-    /// a gate — after the split, `dropped` outside a panic means a real overrun.
-    shed: u32,
-    /// Bytes silently overwritten (oldest discarded) since the last drain read.
-    /// The drain turns this into a VISIBLE `[CONSOLE-DROP …]` marker so a
-    /// ring overrun never looks like a clean gap (which previously made
-    /// `log_interval`'s read-back fail mysteriously). Saturates.
-    dropped: u32,
-}
-
-impl Ring {
-    const fn new() -> Self {
-        Self {
-            buf: [0; RING_SIZE],
-            head: 0,
-            tail: 0,
-            full: false,
-            shed: 0,
-            dropped: 0,
-        }
-    }
-
-    /// Append `bytes`; on full, the **oldest** bytes are overwritten. Always
-    /// succeeds — no return value, no error path, no waiting. Each overwritten
-    /// byte bumps `dropped` so the drain can flag the loss.
-    ///
-    /// Overwriting cuts whichever line the tail is in half, so this is reserved
-    /// for the panic path, where getting the message out outranks whatever was
-    /// queued. Ordinary logging goes through [`Ring::write_line`].
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.buf[self.head] = b;
-            self.head = (self.head + 1) % RING_SIZE;
-            if self.full {
-                // Overwrote the tail byte — advance tail to track it, and
-                // record the drop so it surfaces downstream.
-                self.tail = (self.tail + 1) % RING_SIZE;
-                self.dropped = self.dropped.saturating_add(1);
-            } else if self.head == self.tail {
-                self.full = true;
-            }
-        }
-    }
-
-    /// Append `bytes` only if the whole slice fits; otherwise drop it and count
-    /// the loss. Never blocks, so the hot log path keeps its guarantee to
-    /// time-critical producers, and never overwrites — which is what makes
-    /// `send_line`'s reservation hold: bytes already queued cannot be cut in
-    /// half by a later log line. Dropping the incoming line rather than the
-    /// oldest also keeps the ring whole-lines-only, so a reader never sees a
-    /// truncated record.
-    ///
-    /// Note what this inverts: under sustained overflow the surviving lines are
-    /// the OLD end, not the recent one, so "read the last lines before it died"
-    /// gets the opposite of what it expects. `[CONSOLE-SHED …]` is what says the
-    /// tail is missing; a panic is unaffected, since it overwrites.
-    fn write_line(&mut self, bytes: &[u8]) -> bool {
-        if self.free() < bytes.len() {
-            self.shed = self.shed.saturating_add(bytes.len() as u32);
-            return false;
-        }
-        self.write(bytes);
-        true
-    }
-
-    /// Read + reset the overwritten-byte counter (drain-side).
-    #[cfg(feature = "console-serial")]
-    fn take_dropped(&mut self) -> u32 {
-        core::mem::take(&mut self.dropped)
-    }
-
-    /// Read + reset the shed-line counter (drain-side).
-    #[cfg(feature = "console-serial")]
-    fn take_shed(&mut self) -> u32 {
-        core::mem::take(&mut self.shed)
-    }
-
-    #[cfg(feature = "console-serial")]
-    fn is_empty(&self) -> bool {
-        !self.full && self.head == self.tail
-    }
-
-    /// Bytes currently queued (unread).
-    fn used(&self) -> usize {
-        if self.full {
-            RING_SIZE
-        } else if self.head >= self.tail {
-            self.head - self.tail
-        } else {
-            RING_SIZE - self.tail + self.head
-        }
-    }
-
-    /// Free bytes available before overwrite-on-full would discard data.
-    fn free(&self) -> usize {
-        RING_SIZE - self.used()
-    }
-
-    /// Copy up to `dst.len()` readable bytes into `dst` and advance `tail`.
-    /// Bytes are taken from a single contiguous slice — if the ring wraps,
-    /// the caller will get the rest on the next call. Returns bytes copied.
-    #[cfg(feature = "console-serial")]
-    fn read_and_consume(&mut self, dst: &mut [u8]) -> usize {
-        if self.is_empty() {
-            return 0;
-        }
-        // Length of the next contiguous readable slice.
-        let n_contig = if self.head > self.tail {
-            self.head - self.tail
-        } else {
-            RING_SIZE - self.tail
-        };
-        let n = n_contig.min(dst.len());
-        let end = self.tail + n;
-        dst[..n].copy_from_slice(&self.buf[self.tail..end]);
-        self.tail = end % RING_SIZE;
-        if n > 0 {
-            self.full = false;
-        }
-        n
-    }
-}
-
-/// The ring + a CriticalSectionRawMutex so any task on any core can write
-/// safely. Lock scope is per-op (one memcpy + a few indices) — never held
-/// across an `.await`, never spans more than one log line.
-static RING: BlockingMutex<CriticalSectionRawMutex, RefCell<Ring>> =
-    BlockingMutex::new(RefCell::new(Ring::new()));
+/// The ring + its own lock so any task on any core can write safely. Lock
+/// scope is per-op (at most two memcpys + a few indices) — never held across an
+/// `.await`, never spans more than one record. Not the global critical
+/// section: a console write must not stall the other core's unrelated work.
+static RING: BlockingMutex<RawMutex, RefCell<Ring>> = BlockingMutex::new(RefCell::new(Ring::new()));
 
 /// Producer signal — woken after every ring write so the drain can resume
 /// when the ring was empty. Idempotent (multiple signals before a wait =
 /// one wait wakes); the drain reads everything it can per wakeup.
-static DRAIN_SIGNAL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static DRAIN_SIGNAL: Signal<RawMutex, ()> = Signal::new();
 
 /// Drain → producer signal — raised after every drain read so a *back-pressuring*
 /// producer ([`send_line`], the HIL `:cat` dump) can wake and retry once the ring
 /// has freed space. The non-blocking hot log path ([`push_line`]) ignores it.
-static SPACE_SIGNAL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static SPACE_SIGNAL: Signal<RawMutex, ()> = Signal::new();
 
 /// Format a line stamped now; see [`console_line::format_line`].
 fn format_line(level: &str, args: core::fmt::Arguments<'_>) -> String<LINE_CAP> {
@@ -738,13 +602,14 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
     // truncated line and an orphan tail. Emit only when TX is at a line start.
     let mut at_line_start = true;
     let mut last_drop_report = embassy_time::Instant::now();
-    let mut last_shed_report = embassy_time::Instant::now();
     loop {
-        // Read the next slice AND any overwrite count in one lock.
+        // In one lock: a shed gap the reader has reached, the next slice (which
+        // stops at the following gap), and any overwrite count.
         let (n, dropped, shed) = RING.lock(|r| {
             let mut r = r.borrow_mut();
+            let shed = r.take_shed();
             let n = r.read_and_consume(&mut scratch);
-            (n, r.take_dropped(), r.take_shed())
+            (n, r.take_dropped(), shed)
         });
         drop_accum = drop_accum.saturating_add(dropped);
         shed_accum = shed_accum.saturating_add(shed);
@@ -771,17 +636,14 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
                 last_drop_report = now;
             }
         }
-        // Shed lines get their OWN literal, rate-limited the same way. Bounded,
-        // intended loss — worth recording, not the same event as an overwrite.
+        // Shed lines get their OWN literal: bounded, intended loss, not an
+        // overwrite. Not rate-limited: the ring hands it over at the gap, one per
+        // shed episode, and delaying it would print it past the loss it marks.
         if shed_accum > 0 && at_line_start {
-            let now = embassy_time::Instant::now();
-            if n == 0 || (now - last_shed_report).as_millis() >= 250 {
-                let mut mark: String<48> = String::new();
-                let _ = write!(mark, "\r\n[CONSOLE-SHED {}B]\r\n", shed_accum);
-                let _ = tx.write_all(mark.as_bytes()).await;
-                shed_accum = 0;
-                last_shed_report = now;
-            }
+            let mut mark: String<48> = String::new();
+            let _ = write!(mark, "\r\n[CONSOLE-SHED {}B]\r\n", shed_accum);
+            let _ = tx.write_all(mark.as_bytes()).await;
+            shed_accum = 0;
         }
         if n == 0 {
             DRAIN_SIGNAL.wait().await;
