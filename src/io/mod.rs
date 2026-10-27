@@ -40,6 +40,8 @@ pub mod buttons;
 pub mod console;
 /// Hardware-free: builds and is tested on the host too.
 pub mod console_line;
+/// Hardware-free: builds and is tested on the host too.
+pub mod console_ring;
 #[cfg(target_os = "none")]
 pub mod ow_temp;
 #[cfg(target_os = "none")]
