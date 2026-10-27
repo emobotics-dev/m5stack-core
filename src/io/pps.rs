@@ -13,19 +13,23 @@
 //! | 3 | [`Slot::Read`] | read the bank |
 //!
 //! So a command reaches the module within one tick, a reading is never older
-//! than 50 ms, and every write is verified by the next read. The output is only
+//! than 50 ms, and every write is verified by the next read. The spacing is
+//! enforced, not assumed: a stalled executor skips slots ([`next_slot_start`])
+//! instead of running them back to back, and the board's power read, which
+//! shares the bus, takes a slot of its own once a second ([`Slot::Aux`]). The output is only
 //! enabled once the bank shows the commanded setpoints: the module applies them
 //! whether or not it is enabled, so enabling first would run the old ones.
 //!
 //! The loop never stops. A failing link is reported as an episode (first error,
 //! then once a second, then recovery); a module that never answered is probed
 //! once a second rather than at the slot rate.
-use embassy_time::{Duration, Instant, Ticker, Timer};
+use embassy_time::{Duration, Instant, Timer};
 
 use crate::driver::pps::{ADDRESS, PpsBank, PpsDriver};
 pub use crate::driver::pps::{PpsError, PpsRunningMode};
 use crate::io::pps_plan::{Held, Planner, Transaction};
 pub use crate::io::pps_plan::{PPS_SLOT_MS, PPS_TICK_MS, PpsSetpoint, SCHEDULE, Slot};
+use crate::io::pps_plan::{PPS_MIN_GAP_MS, next_slot_start, slot_at};
 use crate::io::shared_i2c::SharedI2cBus;
 
 /// One bank read, as the consumer sees it.
@@ -51,6 +55,10 @@ pub struct PpsReadings {
 
 pub struct PpsResources {
     pub i2c: &'static SharedI2cBus,
+    /// The board's USB-power read ([`crate::board::usb_powered`]) on the same
+    /// bus, once a second in its own slot: `Some(on_usb)`, or `None` when the
+    /// PMIC did not answer. Store it and return; it runs inside the PPS loop.
+    pub on_usb_power: Option<fn(Option<bool>)>,
 }
 
 /// Period of the probe while the module has never answered.
@@ -215,24 +223,38 @@ pub async fn pps_loop(
             }
             Err(e) => link.failed("probe", &e),
         }
+        // No module, no slot grid yet: the power read still runs, spaced
+        // from the probe, so a board without one still knows its hookup.
+        if let Some(report) = resources.on_usb_power {
+            Timer::after(Duration::from_millis(PPS_MIN_GAP_MS)).await;
+            report(crate::board::usb_powered(resources.i2c).await.ok());
+        }
         Timer::after(PROBE_PERIOD).await;
     }
     link.ok();
 
     let mut mirror = Mirror::new();
-    let mut ticker = Ticker::every(Duration::from_millis(PPS_SLOT_MS));
-    let mut next = 0;
+    let mut start = Instant::now();
+    let (mut tick, mut next) = (0u32, 0usize);
     loop {
-        let slot = SCHEDULE[next];
+        let slot = slot_at(tick, next, resources.on_usb_power.is_some());
         next = (next + 1) % SCHEDULE.len();
-        // Nothing due: no transaction, so no evidence about the link either way.
-        if let Some(t) = mirror.planner.plan(slot, &get_setpoint()) {
+        if next == 0 {
+            tick = tick.wrapping_add(1);
+        }
+        if slot == Slot::Aux {
+            if let Some(report) = resources.on_usb_power {
+                report(crate::board::usb_powered(resources.i2c).await.ok());
+            }
+        } else if let Some(t) = mirror.planner.plan(slot, &get_setpoint()) {
+            // Nothing due: no transaction, so no evidence about the link either way.
             match mirror.run(&mut pps, t, on_read).await {
                 Ok(()) => link.ok(),
                 Err(e) => link.failed(t.name(), &e),
             }
         }
         link.summarize();
-        ticker.next().await;
+        start = Instant::from_micros(next_slot_start(start.as_micros(), Instant::now().as_micros()));
+        Timer::at(start).await;
     }
 }
