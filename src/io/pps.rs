@@ -28,8 +28,8 @@ use embassy_time::{Duration, Instant, Timer};
 use crate::driver::pps::{ADDRESS, PpsBank, PpsDriver};
 pub use crate::driver::pps::{PpsError, PpsRunningMode};
 use crate::io::pps_plan::{Held, Planner, Transaction};
-pub use crate::io::pps_plan::{PPS_SLOT_MS, PPS_TICK_MS, PpsSetpoint, SCHEDULE, Slot};
 use crate::io::pps_plan::{PPS_MIN_GAP_MS, next_slot_start, slot_at};
+pub use crate::io::pps_plan::{PPS_SLOT_MS, PPS_TICK_MS, PpsSetpoint, SCHEDULE, Slot};
 use crate::io::shared_i2c::SharedI2cBus;
 
 /// One bank read, as the consumer sees it.
@@ -254,7 +254,10 @@ pub async fn pps_loop(
             }
         }
         link.summarize();
-        start = Instant::from_micros(next_slot_start(start.as_micros(), Instant::now().as_micros()));
+        start = Instant::from_micros(next_slot_start(
+            start.as_micros(),
+            Instant::now().as_micros(),
+        ));
         Timer::at(start).await;
     }
 }

@@ -54,5 +54,13 @@ async fn main(spawner: Spawner) {
 
     log::info!("probe_pps: driving pps_loop at 0x35 (no module needed)");
 
-    pps_loop(PpsResources { i2c, on_usb_power: None }, on_read, get_setpoint).await
+    pps_loop(
+        PpsResources {
+            i2c,
+            on_usb_power: None,
+        },
+        on_read,
+        get_setpoint,
+    )
+    .await
 }
