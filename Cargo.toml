@@ -251,17 +251,17 @@ thiserror-no-std    = "2.0.2"
 # not the floating `local` branch, so builds are reproducible. `cargo publish`
 # ignores [patch], so downstream consumers resolve the stock crates.io versions.
 [patch.crates-io]
-esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
-esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
-esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
-esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
-esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
-esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
-esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
+esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
+esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
+esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
+esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
+esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
+esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
 # oxivgl's `rtos-sem` asks for the crates.io release; the examples use the fork.
 # Without this they resolve to two crates and the semaphore handle oxivgl returns
 # is a different type from the one esp-rtos registers.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
 
 [workspace]
 # `m5stack-core-build` is a HOST crate, and a member — including an implicit one,
@@ -420,17 +420,17 @@ oxivgl-sys           = { workspace = true }
 
 [workspace.dependencies]
 # esp-hal family (emobotics fork, pinned rev)
-esp-alloc            = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a", features = ["internal-heap-stats"] }
-esp-backtrace        = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a", features = ["panic-handler", "custom-halt", "colors", "println"] }
-esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
-esp-hal              = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a", features = ["unstable"] }
-esp-println          = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a", features = ["log-04", "colors", "timestamp"], default-features = false }
-esp-rtos             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a", features = ["embassy", "esp-radio"] }
+esp-alloc            = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9", features = ["internal-heap-stats"] }
+esp-backtrace        = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9", features = ["panic-handler", "custom-halt", "colors", "println"] }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
+esp-hal              = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9", features = ["unstable"] }
+esp-println          = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9", features = ["log-04", "colors", "timestamp"], default-features = false }
+esp-rtos             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9", features = ["embassy", "esp-radio"] }
 # Native threads and semaphores. esp-rtos exposes neither on its own surface —
 # these are the primitives esp-radio's WiFi/BT internals use, registered by
 # `esp_rtos::start()`. Examples only: the library must stay crates.io-resolvable.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
-esp-sync             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "418b74ac080ffe00176a14c6224b405a3282d61a" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
+esp-sync             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "7cfbd7156417abcfa2eb7db67c966583562de4f9" }
 # CoreS3 logging/panic (USB-Serial-JTAG)
 panic-halt           = "1.0.0"
 rtt-target           = { version = "0.6.2", features = ["log"] }
