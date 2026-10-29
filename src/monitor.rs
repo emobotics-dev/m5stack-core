@@ -280,6 +280,9 @@ pub trait SystemMonitor {
         }
         let heap = esp_alloc::HEAP.stats();
         debug!("heap: {heap}");
+        crate::mem::sample();
+        let hw = crate::mem::internal_high_water();
+        debug!("heap: internal high-water {hw} B");
         self.thread_stacks(&mut |base, used, size| {
             let pct = used * 100 / size.max(1);
             debug!("stack: thread {base:#x} {used}/{size} B {pct}%");
