@@ -106,8 +106,7 @@ impl Gauge {
         let mut many: heapless::Vec<Bar<'static>, 8> = heapless::Vec::new();
         for i in 0..8 {
             let bar = Bar::new(&screen)?;
-            bar.size(28, 10)
-                .align(Align::TopLeft, 6 + (i as i32) * 38, 24);
+            bar.size(28, 10).align(Align::TopLeft, 6 + i * 38, 24);
             bar.set_range_raw(0, 100);
             bar.set_value_raw(0, false);
             let _ = many.push(bar);

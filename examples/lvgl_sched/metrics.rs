@@ -187,7 +187,7 @@ impl Latency {
         let sum = self.sum_us.swap(0, Relaxed);
         LatencySnapshot {
             count,
-            mean_us: if count > 0 { sum / count } else { 0 },
+            mean_us: sum.checked_div(count).unwrap_or(0),
             max_us: self.max_us.swap(0, Relaxed),
             over_5ms: self.over_5ms.swap(0, Relaxed),
             over_20ms: self.over_20ms.swap(0, Relaxed),

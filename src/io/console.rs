@@ -470,9 +470,9 @@ pub fn install(spawner: embassy_executor::Spawner, cfg: Config) -> Console {
         #[cfg(not(feature = "console-serial"))]
         {
             let _ = &spawner;
-            match cfg.serial {
-                Some(res) => match res {}, // SerialResources is uninhabited here
-                None => {}
+            // SerialResources is uninhabited here.
+            if let Some(res) = cfg.serial {
+                match res {}
             }
             Console {}
         }

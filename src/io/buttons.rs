@@ -187,6 +187,10 @@ mod physical {
             // Every driver built from these pins is dropped here, before the
             // steals below. `make_buttons` moved each pin into a field of `self`,
             // which this consumes, so nothing else was ever given one.
+            #[expect(
+                clippy::drop_non_drop,
+                reason = "fixes the order: the drivers end before the steals even if they gain a Drop"
+            )]
             drop(self);
             pins.map(|number| {
                 // SAFETY: the only instance of this pin was the `Input` inside

@@ -76,7 +76,7 @@ fn grey(n: u8) -> Rgb565 {
 fn level_at(col: usize, row: usize) -> u8 {
     let i = row * COLS + col;
     let half = (i / 2) as u8;
-    if (col + row) % 2 == 0 {
+    if (col + row).is_multiple_of(2) {
         half
     } else {
         16 + half

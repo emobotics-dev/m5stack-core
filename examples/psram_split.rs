@@ -74,7 +74,7 @@ fn validate(split: mem::PsramSplit) -> bool {
         log::error!("[psram] private len {} != reserve {}", len, RESERVE);
         return false;
     }
-    if private.as_ptr() as usize % 8 != 0 {
+    if !(private.as_ptr() as usize).is_multiple_of(8) {
         log::error!("[psram] private base not 8-aligned");
         return false;
     }
