@@ -22,8 +22,8 @@ const PAINT: u32 = 0xA5A5_A5A5;
 /// and watches it, and painting over it would disarm that.
 const GUARD_RESERVE: usize = 64;
 
-/// Left unpainted below the painting frame, for the frame itself.
-const BELOW_FRAME: usize = 256;
+/// Left unpainted below the stack pointer, for the painting loop's own frame.
+const BELOW_SP: usize = 256;
 
 /// Whether [`paint_main_stack`] ran, so [`main_stack_margin`] never reports a
 /// number read off memory nobody painted.
@@ -39,26 +39,45 @@ fn bounds() -> (usize, usize) {
     (bottom, top)
 }
 
-/// Paint the main stack below the caller's frame.
+/// The stack pointer.
+fn stack_pointer() -> usize {
+    let sp: usize;
+    #[cfg(target_arch = "riscv32")]
+    // SAFETY: reads a register, touches no memory.
+    unsafe {
+        core::arch::asm!("mv {0}, sp", out(reg) sp, options(nomem, nostack, preserves_flags));
+    }
+    #[cfg(target_arch = "xtensa")]
+    // SAFETY: reads a register, touches no memory.
+    unsafe {
+        core::arch::asm!("mov {0}, sp", out(reg) sp, options(nomem, nostack, preserves_flags));
+    }
+    sp
+}
+
+/// Paint the main stack below the stack pointer.
 ///
-/// The top of the paint is read off the current frame rather than set as a
-/// constant, because how deep the boot path already is differs per chip and
-/// per entry macro. Call it before any interrupt is routed (the boards' `init`
-/// does, ahead of `esp_hal::init`): the sweep writes below the stack pointer,
-/// where an interrupt frame would otherwise land.
+/// The top of the paint is the stack pointer, not a constant, because how deep
+/// the boot path already is differs per chip and per entry macro. Nor is it a
+/// local's address: inlined into its caller, a local sits wherever that frame
+/// puts it — on the ESP32-S31, 2 KiB above `sp` in the embassy main task — and
+/// painting up to it overwrote the live frame below. `inline(never)` keeps
+/// this frame the deepest live one. Call it before any interrupt is routed
+/// (the boards' `init` does, ahead of `esp_hal::init`): the sweep writes below
+/// the stack pointer, where an interrupt frame would otherwise land.
+#[inline(never)]
 pub fn paint_main_stack() {
     let (bottom, top) = bounds();
-    let here = 0u32;
-    let frame = core::hint::black_box(&raw const here) as usize;
-    if !(bottom..top).contains(&frame) {
+    let sp = stack_pointer();
+    if !(bottom..top).contains(&sp) {
         return;
     }
     let mut addr = (bottom + GUARD_RESERVE + 3) & !3;
-    let end = frame.saturating_sub(BELOW_FRAME);
+    let end = sp.saturating_sub(BELOW_SP);
     while addr < end {
         // SAFETY: a 4-byte-aligned word inside the linker's `.stack`, above the
-        // guard word and below the live frames, which this loop's own frame and
-        // the margin above it bound; no interrupt is routed yet.
+        // guard word and below the stack pointer, with the margin under it for
+        // this loop's own frame; no interrupt is routed yet.
         unsafe { (addr as *mut u32).write_volatile(PAINT) };
         addr += 4;
     }

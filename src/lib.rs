@@ -48,9 +48,10 @@
 // `PsramSafe`'s negative impl names `Atomic<T>`. A library feature, so unlike
 // the syntax gate above the `psram` cfg suffices.
 #![cfg_attr(feature = "psram", feature(generic_atomic))]
-// `board::run_app_core`'s APP-core idle loop uses the Xtensa `waiti` instruction
-// via inline asm, which is still unstable for this architecture.
-#![cfg_attr(feature = "multicore", feature(asm_experimental_arch))]
+// Inline asm is still unstable on Xtensa, and two modules use it: `stack` reads
+// the stack pointer on every on-target build, and `board::run_app_core`'s
+// APP-core idle loop (`multicore`) uses `waiti`.
+#![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
 
 // Link-only: pins esp-rom-sys to the version esp-hal's code actually needs
 // (esp-hal still under-constrains it to ~0.1 while calling newer APIs). Referenced
