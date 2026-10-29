@@ -80,6 +80,12 @@ jobs:
         uses: actions/checkout@v4
       - name: Build lib (fire27, all features)
         run: cargo build --release --features "fire27,display,buttons,psram,serial-cmd,search-masks,coex"
+      # The builds above compile; only clippy lints. Without it, the lib, the
+      # examples and the host build had drifted into 20 clippy errors unseen.
+      # `multicore` and the monitor's trace features are in, because no build leg
+      # compiles the lib with them.
+      - name: Clippy lib (fire27, all features)
+        run: cargo clippy --release --features "fire27,display,buttons,psram,serial-cmd,search-masks,coex,multicore,rtos-trace,exec-trace" -- -D warnings
 
   fire27-examples:
     name: fire27 examples
@@ -102,6 +108,16 @@ jobs:
             --features "ex-fire27,ex-probes"
           cargo build --release --example probe_pps --no-default-features \
             --features "ex-fire27,ex-probes"
+      - name: Clippy examples (fire27)
+        run: |
+          cargo clippy --release --examples --no-default-features \
+            --features "ex-fire27,ex-lvgl,ex-sd,ex-multicore" -- -D warnings
+          cargo clippy --release --example coex --no-default-features \
+            --features "ex-fire27,ex-coex" -- -D warnings
+          cargo clippy --release --example probe_spi_cmd --no-default-features \
+            --features "ex-fire27,ex-probes" -- -D warnings
+          cargo clippy --release --example probe_pps --no-default-features \
+            --features "ex-fire27,ex-probes" -- -D warnings
 
   # ── cores3 / ESP32-S3 ───────────────────────────────────────────────────────
   cores3-lib:
@@ -123,6 +139,12 @@ jobs:
         uses: actions/checkout@v4
       - name: Build lib (cores3, all features)
         run: cargo build --release --features "cores3,display,buttons,psram,serial-cmd,search-masks,coex" --target xtensa-esp32s3-none-elf
+      # The builds above compile; only clippy lints. Without it, the lib, the
+      # examples and the host build had drifted into 20 clippy errors unseen.
+      # `multicore` and the monitor's trace features are in, because no build leg
+      # compiles the lib with them.
+      - name: Clippy lib (cores3, all features)
+        run: cargo clippy --release --features "cores3,display,buttons,psram,serial-cmd,search-masks,coex,multicore,rtos-trace,exec-trace" --target xtensa-esp32s3-none-elf -- -D warnings
 
   cores3-examples:
     name: cores3 examples
@@ -142,6 +164,16 @@ jobs:
             --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf
           cargo build --release --example probe_pps --no-default-features \
             --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf
+      - name: Clippy examples (cores3)
+        run: |
+          cargo clippy --release --examples --no-default-features \
+            --features "ex-cores3,ex-lvgl,ex-sd,ex-multicore" --target xtensa-esp32s3-none-elf -- -D warnings
+          cargo clippy --release --example coex --no-default-features \
+            --features "ex-cores3,ex-coex" --target xtensa-esp32s3-none-elf -- -D warnings
+          cargo clippy --release --example probe_gdma_eof --no-default-features \
+            --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf -- -D warnings
+          cargo clippy --release --example probe_pps --no-default-features \
+            --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf -- -D warnings
 
   # ── host crates ─────────────────────────────────────────────────────────────
   host:
@@ -187,6 +219,17 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: cargo test --lib --target x86_64-unknown-linux-gnu --config 'unstable.build-std=["std"]'
+
+      - name: Clippy BSP hardware-free modules (host)
+        run: cargo clippy --lib --tests --target x86_64-unknown-linux-gnu --config 'unstable.build-std=["std"]' -- -D warnings
+
+      - name: Clippy HIL harness (host)
+        working-directory: m5stack-core-hil
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Clippy build helper (host)
+        working-directory: m5stack-core-build
+        run: cargo clippy --all-targets -- -D warnings
 
   # ── formatting ──────────────────────────────────────────────────────────────
   fmt:

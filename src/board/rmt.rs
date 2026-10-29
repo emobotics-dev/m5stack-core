@@ -37,11 +37,11 @@
 //! an SK6812 reads as colour: the strip shows a gradient down its length rather
 //! than failing.
 //!
-//! The RMT's block RAM is inside the peripheral (ESP32: 8 x 64 codes, S3: 4 TX
-//! + 4 RX x 48), so these blocks cost no DRAM and nothing but channels that are
-//! already unused. Four blocks hold a whole ten-LED frame on the ESP32, which
-//! removes the refill entirely; the S3 cannot reach 242 codes with four TX
-//! blocks total, so there three blocks only make the refill rarer.
+//! The RMT's block RAM is inside the peripheral (ESP32: 8 x 64 codes, S3:
+//! 4 TX + 4 RX x 48), so these blocks cost no DRAM and nothing but channels
+//! that are already unused. Four blocks hold a whole ten-LED frame on the
+//! ESP32, which removes the refill entirely; the S3 cannot reach 242 codes with
+//! four TX blocks total, so there three blocks only make the refill rarer.
 
 use esp_hal::{
     Async,

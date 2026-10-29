@@ -29,7 +29,7 @@ pub const AUX_EVERY_TICKS: u32 = 10;
 /// second read of every [`AUX_EVERY_TICKS`]th tick is it, so it is spaced from
 /// the module's traffic like any other slot.
 pub fn slot_at(tick: u32, index: usize, aux: bool) -> Slot {
-    if aux && index == SCHEDULE.len() - 1 && tick % AUX_EVERY_TICKS == 0 {
+    if aux && index == SCHEDULE.len() - 1 && tick.is_multiple_of(AUX_EVERY_TICKS) {
         Slot::Aux
     } else {
         SCHEDULE[index]
@@ -166,7 +166,7 @@ mod spacing_tests {
 
     #[test]
     fn on_time_the_grid_holds() {
-        assert_eq!(next_slot_start(0, 1 * MS), PPS_SLOT_MS * MS);
+        assert_eq!(next_slot_start(0, MS), PPS_SLOT_MS * MS);
         assert_eq!(next_slot_start(0, 0), PPS_SLOT_MS * MS, "an empty slot");
     }
 

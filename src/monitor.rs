@@ -27,8 +27,12 @@ use embassy_time::{Duration, Instant, Timer};
 /// to be a load in itself.
 pub const PROBE_MS: u64 = 10;
 
+/// A healthy second's wakeups at [`PROBE_MS`].
+#[expect(clippy::cast_possible_truncation, reason = "at most 1000")]
+const WAKEUPS_PER_SECOND: u32 = (1000 / PROBE_MS) as u32;
+
 /// Warn about a wake later than this, µs. `conventions/rust-code.md` §20 makes
-/// >1 ms blocking a defect, so this is heading for 1 000; it starts higher
+/// blocking over 1 ms a defect, so this is heading for 1 000; it starts higher
 /// while an instrument is being trusted.
 ///
 /// Overridable at build time: the right bar differs between a bring-up image
@@ -96,7 +100,7 @@ static THREAD_US: [AtomicU32; THREADS] = [const { AtomicU32::new(0) }; THREADS];
 
 /// Slot of the thread on the CPU, biased by one so zero means "none".
 #[cfg(feature = "rtos-trace")]
-static CUR_THREAD: AtomicU32 = AtomicU32::new(0);
+static CUR_THREAD: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 #[cfg(feature = "rtos-trace")]
 static CUR_SINCE: AtomicU32 = AtomicU32::new(0);
 
@@ -145,8 +149,8 @@ impl Latency {
 fn record_block(us: u32, who: u32, exec: usize) {
     BLOCKS.fetch_add(1, Relaxed);
     let mut min = 0;
-    for i in 1..KEEP {
-        if WORST_US[i].load(Relaxed) < WORST_US[min].load(Relaxed) {
+    for (i, kept) in WORST_US.iter().enumerate().skip(1) {
+        if kept.load(Relaxed) < WORST_US[min].load(Relaxed) {
             min = i;
         }
     }
@@ -197,7 +201,7 @@ pub fn latency_report() -> LatencyReport {
     let sum = LATENCY.sum_us.swap(0, Relaxed);
     LatencyReport {
         wakeups: count,
-        expected: (1000 / PROBE_MS) as u32,
+        expected: WAKEUPS_PER_SECOND,
         mean_us: sum.checked_div(count).unwrap_or(0),
         max_us: LATENCY.max_us.swap(0, Relaxed),
         over_warn: LATENCY.over_warn.swap(0, Relaxed),
@@ -237,14 +241,11 @@ pub async fn latency_probe() -> ! {
 
 /// The board-specific half of the picture.
 pub trait SystemMonitor {
-    /// Bytes still unused below the main task's stack high-water, when the
-    /// board paints that stack. `None` when it does not.
-    ///
-    /// Not derivable here: `esp_rtos::stack_usage` reports heap-allocated task
-    /// stacks only, and the main stack is linker-provided and already in use
-    /// before the scheduler exists.
+    /// Bytes still unused below the main task's stack high-water. The BSP
+    /// paints that stack in `board::init` (see `crate::stack`), because
+    /// `esp_rtos::stack_usage` reports heap-allocated task stacks only.
     fn main_stack_margin(&self) -> Option<usize> {
-        None
+        crate::stack::main_stack_margin()
     }
 
     /// Per-thread stack high-water as `(base, used_bytes, size_bytes)`.
@@ -283,6 +284,9 @@ pub trait SystemMonitor {
         }
         let heap = esp_alloc::HEAP.stats();
         debug!("heap: {heap}");
+        crate::mem::sample();
+        let hw = crate::mem::internal_high_water();
+        debug!("heap: internal high-water {hw} B");
         self.thread_stacks(&mut |base, used, size| {
             let pct = used * 100 / size.max(1);
             debug!("stack: thread {base:#x} {used}/{size} B {pct}%");
@@ -382,7 +386,7 @@ mod thread_trace {
             return;
         }
         let us = now.wrapping_sub(CUR_SINCE.load(Relaxed));
-        THREAD_US[cur as usize - 1].fetch_add(us, Relaxed);
+        THREAD_US[cur - 1].fetch_add(us, Relaxed);
     }
 
     pub(super) struct Trace;
@@ -395,7 +399,7 @@ mod thread_trace {
             let now = tick_us();
             close(now);
             if let Some(i) = slot(id) {
-                CUR_THREAD.store(i as u32 + 1, Relaxed);
+                CUR_THREAD.store(i + 1, Relaxed);
                 CUR_SINCE.store(now, Relaxed);
             }
         }

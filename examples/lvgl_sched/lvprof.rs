@@ -43,12 +43,12 @@ static mut DEPTH: usize = 0;
 
 /// Find or claim the slot for a tag pointer.
 fn slot_for(key: usize) -> Option<usize> {
-    for i in 0..MAX_TAGS {
-        let k = KEYS[i].load(Relaxed);
+    for (i, slot) in KEYS.iter().enumerate() {
+        let k = slot.load(Relaxed);
         if k == key {
             return Some(i);
         }
-        if k == 0 && KEYS[i].compare_exchange(0, key, Relaxed, Relaxed).is_ok() {
+        if k == 0 && slot.compare_exchange(0, key, Relaxed, Relaxed).is_ok() {
             return Some(i);
         }
     }
@@ -116,7 +116,7 @@ pub fn report(total_us: u32, top: usize) {
             n += 1;
         }
     }
-    rows[..n].sort_unstable_by(|a, b| b.1.cmp(&a.1));
+    rows[..n].sort_unstable_by_key(|row| core::cmp::Reverse(row.1));
 
     let dropped = DROPPED.swap(0, Relaxed);
     if dropped > 0 {

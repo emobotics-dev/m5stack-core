@@ -84,18 +84,18 @@ impl View for MenuView {
 
     fn on_event(&mut self, event: &Event) -> NavAction {
         for (i, btn) in self.buttons.iter().enumerate() {
-            if let Some(btn) = btn {
-                if event.matches(btn, EventCode::CLICKED) {
-                    self.clicks = self.clicks.wrapping_add(1);
-                    log::info!("button {} clicked ({})", NAMES[i], self.clicks);
-                    if let Some(status) = &self.status {
-                        let mut buf = heapless::String::<32>::new();
-                        let _ = core::fmt::Write::write_fmt(
-                            &mut buf,
-                            format_args!("{} clicked ({})", NAMES[i], self.clicks),
-                        );
-                        status.text(&buf);
-                    }
+            if let Some(btn) = btn
+                && event.matches(btn, EventCode::CLICKED)
+            {
+                self.clicks = self.clicks.wrapping_add(1);
+                log::info!("button {} clicked ({})", NAMES[i], self.clicks);
+                if let Some(status) = &self.status {
+                    let mut buf = heapless::String::<32>::new();
+                    let _ = core::fmt::Write::write_fmt(
+                        &mut buf,
+                        format_args!("{} clicked ({})", NAMES[i], self.clicks),
+                    );
+                    status.text(&buf);
                 }
             }
         }

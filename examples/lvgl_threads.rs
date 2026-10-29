@@ -118,7 +118,7 @@ async fn app_task() -> ! {
     loop {
         Timer::after(Duration::from_millis(10)).await;
         ticks += 1;
-        if ticks % 500 == 0 {
+        if ticks.is_multiple_of(500) {
             log::info!("app task alive: {} ticks", ticks);
         }
     }
