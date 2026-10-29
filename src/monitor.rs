@@ -237,14 +237,11 @@ pub async fn latency_probe() -> ! {
 
 /// The board-specific half of the picture.
 pub trait SystemMonitor {
-    /// Bytes still unused below the main task's stack high-water, when the
-    /// board paints that stack. `None` when it does not.
-    ///
-    /// Not derivable here: `esp_rtos::stack_usage` reports heap-allocated task
-    /// stacks only, and the main stack is linker-provided and already in use
-    /// before the scheduler exists.
+    /// Bytes still unused below the main task's stack high-water. The BSP
+    /// paints that stack in `board::init` (see `crate::stack`), because
+    /// `esp_rtos::stack_usage` reports heap-allocated task stacks only.
     fn main_stack_margin(&self) -> Option<usize> {
-        None
+        crate::stack::main_stack_margin()
     }
 
     /// Per-thread stack high-water as `(base, used_bytes, size_bytes)`.

@@ -87,6 +87,8 @@ pub mod mem;
 /// Board health: scheduling latency, heap regions, thread stacks.
 #[cfg(feature = "monitor")]
 pub mod monitor;
+#[cfg(target_os = "none")]
+pub mod stack;
 /// Re-exported so `init_heap_sized!` resolves `esp_alloc` and the `#[ram]`
 /// attribute at the caller's site, without the caller having to import either
 /// or depend on the exact versions this crate pins.
