@@ -82,9 +82,10 @@ jobs:
         run: cargo build --release --features "fire27,display,buttons,psram,serial-cmd,search-masks,coex"
       # The builds above compile; only clippy lints. Without it, the lib, the
       # examples and the host build had drifted into 20 clippy errors unseen.
-      # `multicore` is in, because no build leg compiles the lib with it.
+      # `multicore` and the monitor's trace features are in, because no build leg
+      # compiles the lib with them.
       - name: Clippy lib (fire27, all features)
-        run: cargo clippy --release --features "fire27,display,buttons,psram,serial-cmd,search-masks,coex,multicore" -- -D warnings
+        run: cargo clippy --release --features "fire27,display,buttons,psram,serial-cmd,search-masks,coex,multicore,rtos-trace,exec-trace" -- -D warnings
 
   fire27-examples:
     name: fire27 examples
@@ -140,9 +141,10 @@ jobs:
         run: cargo build --release --features "cores3,display,buttons,psram,serial-cmd,search-masks,coex" --target xtensa-esp32s3-none-elf
       # The builds above compile; only clippy lints. Without it, the lib, the
       # examples and the host build had drifted into 20 clippy errors unseen.
-      # `multicore` is in, because no build leg compiles the lib with it.
+      # `multicore` and the monitor's trace features are in, because no build leg
+      # compiles the lib with them.
       - name: Clippy lib (cores3, all features)
-        run: cargo clippy --release --features "cores3,display,buttons,psram,serial-cmd,search-masks,coex,multicore" --target xtensa-esp32s3-none-elf -- -D warnings
+        run: cargo clippy --release --features "cores3,display,buttons,psram,serial-cmd,search-masks,coex,multicore,rtos-trace,exec-trace" --target xtensa-esp32s3-none-elf -- -D warnings
 
   cores3-examples:
     name: cores3 examples
