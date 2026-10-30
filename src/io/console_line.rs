@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Console line formatting, hardware-free so it is host-tested.
 //!
-//! A log record is formatted into a fixed [`LINE_CAP`] buffer before it enters
-//! the ring. `heapless::String` refuses a `push_str` that does not fit WHOLE, so
-//! formatting straight into it dropped an over-long argument without a trace:
-//! `[csv-hdr] ` arrived with nothing after it. [`format_line`] cuts at the last
-//! character that fits and says so with [`TRUNC_MARK`]. Records longer than one
-//! line go through `console::send_record`, which has no line buffer at all.
+//! A log record is formatted into a fixed [`LINE_CAP`] buffer, which the caller
+//! owns, before it enters the ring. `heapless::String` refuses a `push_str` that
+//! does not fit WHOLE, so formatting straight into it dropped an over-long
+//! argument without a trace: `[csv-hdr] ` arrived with nothing after it.
+//! [`format_into`] cuts at the last character that fits and says so with
+//! [`TRUNC_MARK`]. Records longer than one line go through
+//! `console::send_record`, which has no line buffer at all.
 
 use core::fmt::{self, Write as _};
 
@@ -14,7 +15,7 @@ use heapless::String;
 
 /// Per-line format buffer for the log path.
 pub const LINE_CAP: usize = 352;
-/// Ends a line [`format_line`] had to cut. ASCII, so it renders anywhere.
+/// Ends a line [`format_into`] had to cut. ASCII, so it renders anywhere.
 pub const TRUNC_MARK: &str = " [CONSOLE-TRUNC]";
 /// Longest `[SSSSS.mmm LEVEL] ` header: a u64 second count is 20 digits.
 pub const HEADER_CAP: usize = 40;
@@ -48,29 +49,32 @@ pub fn header(secs: u64, millis: u64, level: &str) -> String<HEADER_CAP> {
     h
 }
 
-/// One CRLF-terminated line: header, then `args` as far as they fit. A cut
-/// line ends in [`TRUNC_MARK`], so a missing tail is visible, never silent.
-pub fn format_line(
+/// One CRLF-terminated line into `line`, replacing what it held: header, then
+/// `args` as far as they fit. A cut line ends in [`TRUNC_MARK`], so a missing
+/// tail is visible, never silent. In place, so the caller decides where the
+/// line lives: no line buffer is ever on the stack of the code that logs.
+pub fn format_into(
+    line: &mut String<LINE_CAP>,
     secs: u64,
     millis: u64,
     level: &str,
     args: fmt::Arguments<'_>,
-) -> String<LINE_CAP> {
-    let mut line: String<LINE_CAP> = String::new();
+) {
+    line.clear();
     let mut w = Bounded {
-        out: &mut line,
+        out: line,
         limit: LINE_CAP - TRUNC_MARK.len() - 2,
         cut: false,
     };
-    let head = header(secs, millis, level);
-    let ok = w.write_str(&head).is_ok() && w.write_fmt(args).is_ok();
+    // The header always fits: LINE_CAP leaves room for HEADER_CAP.
+    let ok = write!(w, "[{:05}.{:03} {:<5}] ", secs, millis % 1000, level).is_ok()
+        && w.write_fmt(args).is_ok();
     // An error without a cut is a `Display` impl failing; its output is just
     // as incomplete, so it is marked the same way.
     if !ok {
         let _ = line.push_str(TRUNC_MARK); // room reserved by `limit`
     }
     let _ = line.push_str("\r\n"); // room reserved by `limit`
-    line
 }
 
 #[cfg(test)]
@@ -79,6 +83,40 @@ mod tests {
     use std::string::String as StdString;
 
     use super::*;
+
+    fn format_line(
+        secs: u64,
+        millis: u64,
+        level: &str,
+        args: fmt::Arguments<'_>,
+    ) -> String<LINE_CAP> {
+        let mut line = String::new();
+        format_into(&mut line, secs, millis, level, args);
+        line
+    }
+
+    #[test]
+    fn the_header_matches_header() {
+        let l = format_line(98765, 4321, "DEBUG", format_args!(""));
+        assert_eq!(
+            l.strip_suffix("\r\n").unwrap(),
+            header(98765, 4321, "DEBUG").as_str()
+        );
+    }
+
+    #[test]
+    fn a_previous_line_is_replaced() {
+        let mut line = String::new();
+        format_into(
+            &mut line,
+            1,
+            0,
+            "INFO ",
+            format_args!("{}", "x".repeat(200)),
+        );
+        format_into(&mut line, 2, 0, "INFO ", format_args!("short"));
+        assert_eq!(line.as_str(), "[00002.000 INFO ] short\r\n");
+    }
 
     #[test]
     fn a_short_line_is_carried_exactly() {

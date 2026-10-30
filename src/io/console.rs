@@ -23,14 +23,16 @@
 //! overwrites — reserving space does not protect bytes already queued, and while
 //! it did overwrite, a concurrent `log!()` cut dump records in half.
 
-use core::cell::RefCell;
+use core::cell::{RefCell, UnsafeCell};
 use core::fmt::Write as _;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::signal::Signal;
 #[cfg(feature = "console-serial")]
 use embedded_io_async::Write as _;
 use esp_hal::ram;
+use esp_hal::system::Cpu;
 use esp_sync::RawMutex;
 use heapless::String;
 
@@ -210,18 +212,96 @@ static DRAIN_SIGNAL: Signal<RawMutex, ()> = Signal::new();
 /// has freed space. The non-blocking hot log path ([`push_line`]) ignores it.
 static SPACE_SIGNAL: Signal<RawMutex, ()> = Signal::new();
 
-/// Format a line stamped now; see [`console_line::format_line`].
-fn format_line(level: &str, args: core::fmt::Arguments<'_>) -> String<LINE_CAP> {
-    let now = embassy_time::Instant::now();
-    console_line::format_line(now.as_secs(), now.as_millis(), level, args)
+// ---- per-context line buffers: no line is ever on a caller's stack ----
+
+/// A buffer one context at a time may hold. A logger call reaches every stack
+/// on the board, interrupt handlers' included, so a line held there costs each
+/// of them [`LINE_CAP`]; these buffers are static instead.
+struct Claimed<T> {
+    /// Set by the context holding `buf`. Found set: a `Display` that logs, or a
+    /// higher interrupt level preempting one that holds it.
+    busy: AtomicBool,
+    buf: UnsafeCell<T>,
+}
+
+// SAFETY: `buf` is only touched by the context that set `busy`.
+unsafe impl<T: Send> Sync for Claimed<T> {}
+
+impl<T> Claimed<T> {
+    const fn new(buf: T) -> Self {
+        Self {
+            busy: AtomicBool::new(false),
+            buf: UnsafeCell::new(buf),
+        }
+    }
+
+    /// `f` on the buffer, or `None` if another context holds it.
+    fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        if self.busy.swap(true, Ordering::Acquire) {
+            return None;
+        }
+        // SAFETY: `busy` was clear, so no other context holds the buffer.
+        let r = f(unsafe { &mut *self.buf.get() });
+        self.busy.store(false, Ordering::Release);
+        Some(r)
+    }
+}
+
+/// One context's line, formatted before it is copied into the ring.
+type Slot = Claimed<String<LINE_CAP>>;
+
+/// Thread context and level-1 handlers: one line per core, because a thread
+/// masks level 1 while it formats, so neither can take the line from the other.
+static LOW: [Slot; Cpu::COUNT] = [const { Slot::new(String::new()) }; Cpu::COUNT];
+/// Every higher level, a critical section's included: a level that preempts
+/// one formatting here finds the line taken.
+static HIGH: [Slot; Cpu::COUNT] = [const { Slot::new(String::new()) }; Cpu::COUNT];
+
+/// Written in place of a line whose context found its buffer taken.
+pub const NESTED_MARK: &str = "[CONSOLE-NESTED]\r\n";
+static NESTED: AtomicU32 = AtomicU32::new(0);
+
+/// Lines replaced by [`NESTED_MARK`] since boot.
+pub fn nested_lines() -> u32 {
+    NESTED.load(Ordering::Relaxed)
+}
+
+/// `f` on the calling context's line buffer, or `None` if it is taken.
+fn with_line<R>(f: impl FnOnce(&mut String<LINE_CAP>) -> R) -> Option<R> {
+    let core = Cpu::current() as usize;
+    let ps: u32;
+    // SAFETY: reads PS, touches no memory.
+    unsafe { core::arch::asm!("rsr.ps {0}", out(reg) ps, options(nomem, nostack)) };
+    match ps & 0xF {
+        0 => {
+            let saved: u32;
+            // SAFETY: raises the level to 1 and restores PS as it was: no
+            // task switch and no level-1 handler while this thread formats.
+            unsafe { core::arch::asm!("rsil {0}, 1", out(reg) saved, options(nomem, nostack)) };
+            let r = LOW[core].with(f);
+            unsafe {
+                core::arch::asm!("wsr.ps {0}", "rsync", in(reg) saved, options(nomem, nostack))
+            };
+            r
+        }
+        1 => LOW[core].with(f),
+        _ => HIGH[core].with(f),
+    }
 }
 
 /// Format + push a line into the ring, signal the drain. O(1) on the caller
 /// side: brief CS for the memcpy + an idempotent signal. **Non-blocking** —
 /// on full the oldest bytes are overwritten (protects time-critical producers).
 fn push_line(level: &str, args: core::fmt::Arguments<'_>) {
-    let line = format_line(level, args);
-    RING.lock(|r| r.borrow_mut().write_line(line.as_bytes()));
+    let now = embassy_time::Instant::now();
+    let pushed = with_line(|line| {
+        console_line::format_into(line, now.as_secs(), now.as_millis(), level, args);
+        RING.lock(|r| r.borrow_mut().write_line(line.as_bytes()));
+    });
+    if pushed.is_none() {
+        NESTED.fetch_add(1, Ordering::Relaxed);
+        RING.lock(|r| r.borrow_mut().write_line(NESTED_MARK.as_bytes()));
+    }
     DRAIN_SIGNAL.signal(());
 }
 
@@ -511,23 +591,37 @@ pub fn enable_async() {}
 /// UART0 drains slower than the hot path fills. A panic still overwrites, by
 /// design.
 pub async fn send_line(args: core::fmt::Arguments<'_>) {
-    let line = format_line("INFO ", args);
+    let now = embassy_time::Instant::now();
     loop {
-        // Reserve only if the WHOLE line fits — a partial write would still
-        // overwrite-on-full and corrupt the dump. LINE_CAP < RING_SIZE, so it
-        // always fits once the drain has caught up.
-        let wrote = RING.lock(|r| {
-            let mut r = r.borrow_mut();
-            if r.free() >= line.len() {
-                r.write(line.as_bytes());
-                true
-            } else {
-                false
-            }
+        // Formatted afresh on each try, so no line waits in this future. Only a
+        // WHOLE line is written — a partial write would still overwrite-on-full
+        // and corrupt the dump. LINE_CAP < RING_SIZE, so it always fits once
+        // the drain has caught up.
+        let wrote = with_line(|line| {
+            console_line::format_into(line, now.as_secs(), now.as_millis(), "INFO ", args);
+            RING.lock(|r| {
+                let mut r = r.borrow_mut();
+                let fits = r.free() >= line.len();
+                if fits {
+                    r.write(line.as_bytes());
+                }
+                fits
+            })
         });
-        if wrote {
-            DRAIN_SIGNAL.signal(());
-            return;
+        match wrote {
+            Some(true) => {
+                DRAIN_SIGNAL.signal(());
+                return;
+            }
+            // A task cannot preempt itself, so only a re-entrant `Display`
+            // finds the line taken; the line is lost, and says so.
+            None => {
+                NESTED.fetch_add(1, Ordering::Relaxed);
+                RING.lock(|r| r.borrow_mut().write_line(NESTED_MARK.as_bytes()));
+                DRAIN_SIGNAL.signal(());
+                return;
+            }
+            Some(false) => {}
         }
         // Ring full — wait for the drain to free space, then retry. (No lost
         // wakeup: SPACE_SIGNAL latches, so a signal between the check above and
@@ -555,23 +649,27 @@ pub async fn send_record(text: &str) -> Result<(), RecordError> {
         return Err(RecordError::LineBreak);
     }
     let now = embassy_time::Instant::now();
-    let head = console_line::header(now.as_secs(), now.as_millis(), "INFO ");
-    let len = head.len() + text.len() + 2;
+    // The header is rebuilt for each try, so no copy of it waits in this future.
+    let head = || console_line::header(now.as_secs(), now.as_millis(), "INFO ");
+    let len = head().len() + text.len() + 2;
     if len > RING_SIZE {
         return Err(RecordError::TooLong(len));
     }
     loop {
-        let wrote = RING.lock(|r| {
-            let mut r = r.borrow_mut();
-            if r.free() >= len {
-                r.write(head.as_bytes());
-                r.write(text.as_bytes());
-                r.write(b"\r\n");
-                true
-            } else {
-                false
-            }
-        });
+        let wrote = {
+            let head = head();
+            RING.lock(|r| {
+                let mut r = r.borrow_mut();
+                if r.free() >= len {
+                    r.write(head.as_bytes());
+                    r.write(text.as_bytes());
+                    r.write(b"\r\n");
+                    true
+                } else {
+                    false
+                }
+            })
+        };
         if wrote {
             DRAIN_SIGNAL.signal(());
             return Ok(());
@@ -755,13 +853,18 @@ pub fn take_panic_breadcrumb() -> Option<PanicCrumb> {
 pub fn on_panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // Push the panic into the ring. Producer-side is unchanged from any
     // normal log: brief CS, no await.
-    let mut line: String<256> = String::new();
-    let _ = write!(line, "\r\n[PANIC] {}\r\n", info);
-    // R8: record the breadcrumb (location + message digest) in RTC-persistent
-    // RAM BEFORE any best-effort transport print — the crumb is the contract; a
-    // CDC/UART flush that can't complete post-halt must not gate it.
-    write_panic_crumb(info, line.as_str());
-    RING.lock(|r| r.borrow_mut().write(line.as_bytes()));
+    // The first panic owns the line and the breadcrumb. A second, on the other
+    // core or raised inside the first one's formatting, keeps both and only
+    // helps drain.
+    let _ = PANIC_LINE.with(|line| {
+        line.clear();
+        let _ = write!(line, "\r\n[PANIC] {}\r\n", info);
+        // R8: record the breadcrumb (location + message digest) in RTC-persistent
+        // RAM BEFORE any best-effort transport print — the crumb is the contract; a
+        // CDC/UART flush that can't complete post-halt must not gate it.
+        write_panic_crumb(info, line.as_str());
+        RING.lock(|r| r.borrow_mut().write(line.as_bytes()));
+    });
 
     // Best-effort transport print: synchronously drain the ring via
     // `boot_panic_write` (the async drain task is gone/never-started). It emits
@@ -772,15 +875,25 @@ pub fn on_panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // out in a serial-free build (R9) — the RTC breadcrumb above is the contract;
     // here we just halt and let the RWDT recover.
     #[cfg(feature = "console-serial")]
-    loop {
-        let mut chunk = [0u8; 64];
-        let n = RING.lock(|r| r.borrow_mut().read_and_consume(&mut chunk));
-        if n == 0 {
-            break;
+    let _ = PANIC_CHUNK.with(|chunk| {
+        loop {
+            let n = RING.lock(|r| r.borrow_mut().read_and_consume(chunk));
+            if n == 0 {
+                break;
+            }
+            boot_panic_write(&chunk[..n]);
         }
-        boot_panic_write(&chunk[..n]);
-    }
+    });
+    halt()
+}
 
+/// The panic's line: never on the panicking stack.
+static PANIC_LINE: Slot = Slot::new(String::new());
+/// The panic drain's chunk, apart from the line so a nested panic can drain.
+#[cfg(feature = "console-serial")]
+static PANIC_CHUNK: Claimed<[u8; 64]> = Claimed::new([0; 64]);
+
+fn halt() -> ! {
     loop {
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
     }
