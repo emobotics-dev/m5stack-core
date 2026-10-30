@@ -17,6 +17,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A log line is no longer formatted on the logging code's stack.** Every
+  `log!` built its line in a 352 B buffer on the caller's stack, which put an
+  832 B frame on every interrupt chain of every stack on the board (oxicharge's
+  call-chain gate found it on all of them). Lines now go through static buffers:
+  per core, one for thread context and level-1 handlers, which exclude each
+  other because a thread masks level 1 while it formats, and one for every
+  higher level. A context that finds its buffer taken writes the new marker
+  **`[CONSOLE-NESTED]`** instead of its line and counts it in
+  `console::nested_lines()`: a `Display` that logs, or a level-3 handler
+  preempting a level-2 one mid-format. `send_line` and `send_record` no longer
+  hold a line or header across their wait for ring space, and `on_panic` uses
+  a static line and drain chunk. Measured on oxicharge's CoreS3 SECC:
+  `ConsoleLogger::log` 832 to 64 B (plus 112 B for the claim), `on_panic` 384 to
+  64 B. Cost: 1 865 B of static internal RAM.
 - **The PPS loop no longer runs transactions back to back.** It paced its
   slots with a `Ticker`, which fires every missed period at once when the loop
   is late, so an executor stall longer than a slot (25 ms) produced exactly
