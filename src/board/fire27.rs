@@ -6,7 +6,7 @@ use esp_hal::{
     dma::SpiDmaChannel,
     gpio::AnyPin,
     i2c::master::{BusTimeout, Config as I2cConfig, I2c, SoftwareTimeout},
-    peripherals::{BT, PCNT, Peripherals, RMT, UART0, WIFI},
+    peripherals::{BT, PCNT0_UNIT1, Peripherals, RMT, UART0, WIFI},
     spi::master::AnySpi,
     time::Rate,
     timer::{AnyTimer, timg::TimerGroup},
@@ -60,7 +60,7 @@ pub struct Board {
     /// [`crate::io::ow_temp::OnewireResources`]).
     pub rmt: RMT<'static>,
     /// PCNT — e.g. pulse counting ([`crate::io::rpm::RpmResources`]).
-    pub pcnt: PCNT<'static>,
+    pub pcnt: PCNT0_UNIT1<'static>,
     /// Spare SPI3 unit — the BSP does not drive it, listed for the app to
     /// claim (same idea as [`Self::rmt`]/[`Self::pcnt`]). Wiring (which
     /// [`Self::m5bus`] pin is SCK/MOSI/MISO/CS) and the interrupt priority /
@@ -125,8 +125,6 @@ impl Board {
         let system = SystemResources {
             aes: peripherals.AES,
             sw_int: SoftwareInterrupts {
-                intr0: peripherals.FROM_CPU_INTR0,
-                intr1: peripherals.FROM_CPU_INTR1,
                 intr2: peripherals.FROM_CPU_INTR2,
                 intr3: peripherals.FROM_CPU_INTR3,
             },
@@ -151,7 +149,7 @@ impl Board {
             uart0_tx: AnyPin::from(peripherals.GPIO1),
             sk6812: AnyPin::from(peripherals.GPIO15),
             rmt: peripherals.RMT,
-            pcnt: peripherals.PCNT,
+            pcnt: peripherals.PCNT0_UNIT1,
             spi3: AnySpi::from(peripherals.SPI3),
             spi3_dma: SpiDmaChannel::from(peripherals.DMA_SPI3),
             psram: peripherals.PSRAM,

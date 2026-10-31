@@ -29,8 +29,7 @@ pub mod spi2;
 
 use esp_hal::{
     peripherals::{
-        AES, CPU_CTRL, FLASH, FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR,
-        Peripherals, RTC_TIMER,
+        AES, CPU_CTRL, FLASH, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR, Peripherals, RTC_TIMER,
     },
     timer::AnyTimer,
 };
@@ -70,7 +69,7 @@ pub struct SystemResources<'a> {
     pub cpu_ctrl: CPU_CTRL<'a>,
     /// RTC peripheral — RTC domain registers (reset reason, RTC-fast memory).
     pub lpwr: LPWR<'a>,
-    /// Internal SPI flash — what `esp_storage::FlashStorage::new` takes, so a
+    /// Internal SPI flash — what `esp_hal::flash::Flash::new` takes, so a
     /// consumer can persist settings in its own partition.
     ///
     /// Handed out rather than kept because the BSP has no opinion about what
@@ -96,14 +95,13 @@ pub struct SystemResources<'a> {
     pub rtc_timer: RTC_TIMER<'a>,
 }
 
-/// The chip's four `FROM_CPU_INTRn` singletons, grouped so [`SystemResources`]
-/// stays a list of subsystems rather than a flat pile of peripherals.
+/// The chip's two `FROM_CPU_INTRn` singletons the HAL leaves to applications,
+/// grouped so [`SystemResources`] stays a list of subsystems rather than a flat
+/// pile of peripherals. esp-hal reserves `FROM_CPU_INTR0` and `FROM_CPU_INTR1`
+/// for task switching and inter-core calls.
 ///
-/// Handed to esp-rtos as-is: `esp_rtos::start` takes `intr0`, and
-/// `InterruptExecutor::new` (hence `run_app_core`) takes any of them.
+/// `InterruptExecutor::new` (hence `run_app_core`) takes either.
 pub struct SoftwareInterrupts<'a> {
-    pub intr0: FROM_CPU_INTR0<'a>,
-    pub intr1: FROM_CPU_INTR1<'a>,
     pub intr2: FROM_CPU_INTR2<'a>,
     pub intr3: FROM_CPU_INTR3<'a>,
 }

@@ -764,30 +764,26 @@ Currently wired for **CoreS3**; Fire27 is next.
 
 ## Dependencies & the esp-hal fork
 
-The **library** depends only on **stock crates.io** crates (`esp-hal` 1.2,
-`esp-radio` 1.0.0-beta.0, `esp-sync`, `esp-alloc`) — it uses no fork-specific API
-(the 1-Wire-over-RMT driver is vendored in-tree; see `driver::onewire`).
+The **library** depends only on **stock** esp-hal family crates (`esp-hal` 1.2,
+`esp-radio` 1.0.0-beta.2, `esp-sync`, `esp-alloc`) — it uses no fork-specific
+API (the 1-Wire-over-RMT driver is vendored in-tree; see `driver::onewire`).
+esp-radio 1.0.0-beta.2 is upstream main's and not yet on crates.io.
 
 The **examples**, and all local workspace builds, are redirected to a fork —
-[`emobotics-dev/esp-hal`](https://github.com/emobotics-dev/esp-hal/tree/local-1.2) —
-via `[patch.crates-io]`. It is upstream's stable **esp-hal 1.2.1** plus **40**
-commits that are not upstream, in four groups:
+[`emobotics-dev/esp-hal`](https://github.com/emobotics-dev/esp-hal/tree/local-main) —
+via `[patch.crates-io]`. Its `local-main` is upstream **main**, rebased on rather
+than merged, plus **24** commits that are not upstream, in five groups:
 
 | | |
 |---|---|
-| esp32s31 bring-up | the bulk of it — device metadata, PHY/radio adapters, blob follow-ups, ADC and GPIO fixes |
-| SPI/DMA | RX-descriptor-fault recovery, the post-DONE busy re-wake, three `Cell`/ordering races, MSB-first command phase, waiterless arming, GDMA FIFO interrupts |
-| linker / stack | radio-blob `.bss` anchoring, a `MAIN_STACK_MIN_SIZE` assert, APP-core ROM stack reclaim, an ESP32-S3 writable-segment fix, stack-guard `DBREAKC` |
-| diagnostics | per-task stack high-water marks, OOM logging with heap state, bounded ESP32 UART critical section, I2C NACK recovery, millisecond log timestamps |
+| SPI/DMA | RX-descriptor-fault recovery, three `Cell`/ordering races, MSB-first command phase, waiterless arming, GDMA FIFO interrupts, two UB sites from an aliasing audit |
+| stack / runtime | the SP-monitor stack guard on every stack (ESP32-S3 and ESP32-S31), exception asm that does not depend on item order, an ESP32-S3 writable-segment fix, stack-guard `DBREAKC`, reset from the S31's second core |
+| radio | the radio timer thread pinned to the first core, no power saving set for an access point |
+| peripherals | multi-block AES encrypt, ESP32-S31 single-ended ADC conversions |
+| diagnostics | per-task stack high-water marks, OOM logging with heap state, I2C NACK recovery, millisecond log timestamps |
 
-Do not trust that grouping after the next bump — derive it with
-`git log esp-hal-v1.2.1..<rev>` against the fork.
-
-**Note what this list is not.** It is not a set of patches we are carrying
-*instead of* upstream fixes: the fork's previous branch carried 25, and esp-hal
-1.2 absorbed 16 of them outright. The count went up because the fork
-picked up an esp32s31 port and further driver work, not because upstream
-regressed.
+Do not trust that grouping after the next rebase — derive it with
+`git log upstream/main..<rev>` against the fork.
 
 Both the `[patch]` and the example git dependencies are pinned to a **commit
 rev**, not a branch, so builds are reproducible. `cargo publish` ignores

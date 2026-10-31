@@ -177,7 +177,7 @@ async fn main(spawner: Spawner) {
     // uses no on-board peripheral (no display, no I2C), just three free pads.
     let tg0 = TimerGroup::new(p.TIMG0);
     mem::init_heap(HeapProfile::Default);
-    esp_rtos::start(AnyTimer::from(tg0.timer0), p.FROM_CPU_INTR0);
+    esp_rtos::start(AnyTimer::from(tg0.timer0));
     #[cfg(feature = "fire27")]
     let _console = shim::init_console(
         spawner,

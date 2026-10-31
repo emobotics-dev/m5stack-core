@@ -8,12 +8,12 @@
 //! ESP32 PCNT reference: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/peripherals/pcnt.html>
 use esp_hal::{
     gpio::Input,
-    pcnt::{Pcnt, channel, unit},
-    peripherals::PCNT,
+    pcnt::{Unit, channel},
+    peripherals::PCNT0_UNIT1,
 };
 
 pub struct PcntDriver {
-    pub pcnt_unit: unit::Unit<'static, 1>,
+    pub pcnt_unit: Unit<'static>,
 }
 
 impl PcntDriver {
@@ -25,10 +25,8 @@ impl PcntDriver {
 }
 
 impl PcntDriver {
-    pub fn new(pcnt: PCNT<'static>, rpm_pin: Input<'static>) -> Self {
-        // Initialize Pulse Counter (PCNT) unit with limits and filter settings
-        let pcnt = Pcnt::new(pcnt);
-        let u0 = pcnt.unit1;
+    pub fn new(unit: PCNT0_UNIT1<'static>, rpm_pin: Input<'static>) -> Self {
+        let u0 = Unit::new(unit);
         u0.clear();
 
         // Set up channels with control and edge signals
