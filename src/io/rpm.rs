@@ -15,7 +15,7 @@ pub struct RpmConfig {
 }
 
 pub struct RpmResources<'a> {
-    pub pcnt: esp_hal::peripherals::PCNT<'a>,
+    pub pcnt: esp_hal::peripherals::PCNT0_UNIT1<'a>,
     pub pin: AnyPin<'a>,
 }
 

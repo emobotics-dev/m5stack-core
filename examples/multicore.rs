@@ -41,12 +41,12 @@ async fn app_core_task() {
 async fn main(spawner: Spawner) {
     common::boot!(spawner, board, Default);
 
-    // Park + start the APP core on its own InterruptExecutor (SWI1) and spawn a
+    // Park + start the APP core on its own InterruptExecutor (SWI2) and spawn a
     // task there. The guard must outlive the program (dropping it stops the core).
     let app_stack = make_static!(Stack::<8192>::new());
     let _app_core = m5stack_core::board::run_app_core(
         board.system.cpu_ctrl,
-        board.system.sw_int.intr1,
+        board.system.sw_int.intr2,
         app_stack,
         Priority::Priority3,
         |app_spawner: SendSpawner| {

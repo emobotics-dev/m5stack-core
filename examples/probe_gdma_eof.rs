@@ -123,7 +123,7 @@ async fn main(_spawner: Spawner) {
 
     let tg0 = TimerGroup::new(p.TIMG0);
     mem::init_heap(HeapProfile::Default);
-    esp_rtos::start(AnyTimer::from(tg0.timer0), p.FROM_CPU_INTR0);
+    esp_rtos::start(AnyTimer::from(tg0.timer0));
     let _console = shim::init_console(_spawner, board::console_serial(p.USB_DEVICE));
 
     log::info!(

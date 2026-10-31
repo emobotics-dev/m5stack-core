@@ -43,7 +43,8 @@ use thiserror_no_std::Error;
 
 pub use esp_radio::wifi::{
     AuthenticationMethod, AuthenticationMethodConfig, Password,
-    ap::{AccessPointInfo, ConnectedInfo, DisconnectedInfo, EventInfo},
+    ap::{ConnectedInfo, DisconnectedInfo, EventInfo},
+    scan::AccessPointInfo,
 };
 
 /// Scan results, capped at 16 access points.

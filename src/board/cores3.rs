@@ -42,7 +42,7 @@ use esp_hal::{
     dma::AhbGdmaChannel,
     gpio::AnyPin,
     i2c::master::{BusTimeout, Config as I2cConfig, I2c, SoftwareTimeout},
-    peripherals::{BT, PCNT, Peripherals, RMT, USB_DEVICE, WIFI},
+    peripherals::{BT, PCNT0_UNIT1, Peripherals, RMT, USB_DEVICE, WIFI},
     spi::master::AnySpi,
     time::Rate,
     timer::{AnyTimer, timg::TimerGroup},
@@ -360,7 +360,7 @@ pub struct Board {
     /// RMT — e.g. the 1-Wire driver ([`crate::io::ow_temp::OnewireResources`]).
     pub rmt: RMT<'static>,
     /// PCNT — e.g. pulse counting ([`crate::io::rpm::RpmResources`]).
-    pub pcnt: PCNT<'static>,
+    pub pcnt: PCNT0_UNIT1<'static>,
     /// Spare SPI3 unit — the BSP does not drive it, listed for the app to
     /// claim (same idea as [`Self::rmt`]/[`Self::pcnt`]). Wiring (which
     /// [`Self::m5bus`] pin is SCK/MOSI/MISO/CS) and the interrupt priority /
@@ -433,8 +433,6 @@ impl Board {
         let system = SystemResources {
             aes: peripherals.AES,
             sw_int: SoftwareInterrupts {
-                intr0: peripherals.FROM_CPU_INTR0,
-                intr1: peripherals.FROM_CPU_INTR1,
                 intr2: peripherals.FROM_CPU_INTR2,
                 intr3: peripherals.FROM_CPU_INTR3,
             },
@@ -455,7 +453,7 @@ impl Board {
             wifi: peripherals.WIFI,
             usb_device: peripherals.USB_DEVICE,
             rmt: peripherals.RMT,
-            pcnt: peripherals.PCNT,
+            pcnt: peripherals.PCNT0_UNIT1,
             spi3: AnySpi::from(peripherals.SPI3),
             spi3_dma: peripherals.DMA_CH1.into(),
             touch_int: AnyPin::from(peripherals.GPIO21),

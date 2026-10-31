@@ -15,6 +15,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every `LE Set Advertising Parameters` failed with HCI Memory Capacity
   Exceeded. `new` is unchanged.
 
+### Changed
+
+- **On upstream esp-hal main**: `esp-radio` `=1.0.0-beta.2`,
+  `esp-radio-rtos-driver` `0.4.2`; local and example builds take the fork's
+  `local-main`, which is upstream main rebased plus our commits. Breaking for
+  consumers:
+  - `SoftwareInterrupts` carries `intr2` and `intr3` only: esp-rtos now owns
+    `FROM_CPU_INTR0`/`1`, and `esp_rtos::start(timer)` and
+    `start_second_core(cpu_ctrl, stack, f)` take no software interrupt;
+  - the pulse counter is a unit, `PCNT0_UNIT1`, not the whole `PCNT`;
+  - `wifi::AccessPointInfo` comes from `esp_radio::wifi::scan`.
+
 ### Fixed
 
 - **A log line is no longer formatted on the logging code's stack.** Every
