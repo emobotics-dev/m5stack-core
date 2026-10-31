@@ -38,6 +38,10 @@ use heapless::String;
 
 use super::console_line::{self, LINE_CAP};
 use super::console_ring::{RING_SIZE, Ring};
+#[cfg(feature = "console-serial")]
+pub use super::console_tap::Tap;
+#[cfg(feature = "console-serial")]
+use super::console_tap::TapSlot;
 
 #[cfg(all(feature = "fire27", feature = "console-serial"))]
 mod imp {
@@ -201,6 +205,17 @@ pub enum SerialResources {}
 /// `.await`, never spans more than one record. Not the global critical
 /// section: a console write must not stall the other core's unrelated work.
 static RING: BlockingMutex<RawMutex, RefCell<Ring>> = BlockingMutex::new(RefCell::new(Ring::new()));
+
+/// The registered second reader of what the drain writes.
+#[cfg(feature = "console-serial")]
+static TAP: TapSlot<RawMutex> = TapSlot::new();
+
+/// Registers `tap` to receive everything the drain writes to the transmitter,
+/// from the drain's next read on. Bytes the drain wrote before are not replayed.
+#[cfg(feature = "console-serial")]
+pub fn set_tap(tap: &'static dyn Tap) {
+    TAP.set(tap);
+}
 
 /// Producer signal — woken after every ring write so the drain can resume
 /// when the ring was empty. Idempotent (multiple signals before a wait =
@@ -729,6 +744,7 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
             if n == 0 || (now - last_drop_report).as_millis() >= 250 {
                 let mut mark: String<48> = String::new();
                 let _ = write!(mark, "\r\n[CONSOLE-DROP {}B]\r\n", drop_accum);
+                TAP.feed(mark.as_bytes());
                 let _ = tx.write_all(mark.as_bytes()).await;
                 drop_accum = 0;
                 last_drop_report = now;
@@ -740,6 +756,7 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
         if shed_accum > 0 && at_line_start {
             let mut mark: String<48> = String::new();
             let _ = write!(mark, "\r\n[CONSOLE-SHED {}B]\r\n", shed_accum);
+            TAP.feed(mark.as_bytes());
             let _ = tx.write_all(mark.as_bytes()).await;
             shed_accum = 0;
         }
@@ -751,6 +768,7 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
         SPACE_SIGNAL.signal(());
         // Write outside the lock — `.await` is NEVER inside the ring CS.
         at_line_start = scratch[n - 1] == b'\n';
+        TAP.feed(&scratch[..n]);
         let _ = tx.write_all(&scratch[..n]).await;
     }
 }

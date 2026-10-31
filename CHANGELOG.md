@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`console::set_tap(&'static dyn Tap)`** registers a second reader of the
+  console's output. The drain hands it every slice before the transmitter
+  write, the `[CONSOLE-DROP` and `[CONSOLE-SHED` markers included, outside the
+  ring's lock. The ring and the producers are untouched, so a stalled serial
+  host cannot delay a producer.
 - **`BleRadio::with_use(bt, BleUse { advertise, connections })`** sizes the
   BT controller for an advertiser and connections beside the scan. ESP32-S3
   feeds `max_connections` to `ble_max_act`, one slot pool for the scan, every

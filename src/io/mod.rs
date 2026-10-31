@@ -44,6 +44,10 @@ pub mod console_line;
 /// a non-test host build has nothing to compile it for.
 #[cfg(any(target_os = "none", test))]
 pub mod console_ring;
+/// Hardware-free: the console's tap, tested on the host. Public because a
+/// consumer implements its trait; the slot is the console's own.
+#[cfg(any(all(target_os = "none", feature = "console-serial"), test))]
+pub mod console_tap;
 #[cfg(target_os = "none")]
 pub mod ow_temp;
 #[cfg(target_os = "none")]
