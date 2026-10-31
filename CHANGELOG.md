@@ -26,6 +26,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `start_second_core(cpu_ctrl, stack, f)` take no software interrupt;
   - the pulse counter is a unit, `PCNT0_UNIT1`, not the whole `PCNT`;
   - `wifi::AccessPointInfo` comes from `esp_radio::wifi::scan`.
+- **CI image v9: the `esp` toolchain 1.99.0.0**, the one release every
+  emobotics repo builds with; its LLVM is 22, so the coverage tools are too.
 
 ### Fixed
 

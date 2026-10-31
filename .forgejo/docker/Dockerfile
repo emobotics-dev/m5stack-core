@@ -39,6 +39,8 @@
 # esp release carrying the generic `Atomic<T>` that `mem::PsramSafe` needs; its
 # embedded LLVM is still 21, so the coverage pin below is unaffected. As of v8:
 # a nightly toolchain + miri and its prebuilt sysroot, for the host-crate leg.
+# As of v9: the `esp` toolchain is 1.99.0.0, the one release every target and
+# repo builds with; it embeds LLVM 22, so the coverage tools move to 22.
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -77,7 +79,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
         sh -s -- -y --no-modify-path --default-toolchain stable && \
     cargo install espup && \
     espup install --targets esp32,esp32s3 \
-        --toolchain-version 1.97.0.0 \
+        --toolchain-version 1.99.0.0 \
         --export-file /dev/null && \
     find "$RUSTUP_HOME/toolchains/esp" -maxdepth 8 \( -name "libclang.so" -o -name "libclang.so.*" \) \
         | head -1 | xargs -I{} dirname {} > /opt/esp_libclang_path && \
@@ -120,9 +122,9 @@ ENV PATH="/opt/esp-bin:${PATH}" \
 # rustup has no component manifest for it, and Espressif's own toolchain
 # releases (esp-rs/rust-build) ship no llvm-tools counterpart either. The
 # coverage raw-profile format is tied to the LLVM version rustc embeds for
-# codegen (`rustc +esp -vV` reports LLVM 21.1.3 as of this toolchain-version
+# codegen (`rustc +esp -vV` reports LLVM 22.1.4 as of this toolchain-version
 # pin), so the tools must be version-matched, not just any llvm-cov found on
-# the system. apt.llvm.org's llvm-21 packages track the same LLVM 21 major
+# the system. apt.llvm.org's llvm-22 packages track the same LLVM 22 major
 # series — confirmed compatible with a real round trip (`rustc +esp -C
 # instrument-coverage`, run, `llvm-profdata merge`, `llvm-cov report`), not
 # just a version-number assumption. Installed to the esp toolchain's own
@@ -137,17 +139,17 @@ ENV PATH="/opt/esp-bin:${PATH}" \
 # ignores it and correctly uses the sysroot copy above, but a bare `llvm-cov
 # --version` sanity check finds LLVM 14 and looks like this fix didn't work
 # (mistaken for real, cost real investigation time). Repointing both onto the
-# v21 copy means there is exactly one answer in the image, not two.
+# v22 copy means there is exactly one answer in the image, not two.
 RUN apt-get update -q && \
     apt-get install -y --no-install-recommends lsb-release software-properties-common gnupg wget && \
-    curl -fsSL https://apt.llvm.org/llvm.sh | bash -s -- 21 && \
-    apt-get install -y --no-install-recommends llvm-21 && \
+    curl -fsSL https://apt.llvm.org/llvm.sh | bash -s -- 22 && \
+    apt-get install -y --no-install-recommends llvm-22 && \
     rm -rf /var/lib/apt/lists/* && \
     ESP_SYSROOT_BIN="$RUSTUP_HOME/toolchains/esp/lib/rustlib/x86_64-unknown-linux-gnu/bin" && \
-    install -m 0755 /usr/lib/llvm-21/bin/llvm-cov "$ESP_SYSROOT_BIN/llvm-cov" && \
-    install -m 0755 /usr/lib/llvm-21/bin/llvm-profdata "$ESP_SYSROOT_BIN/llvm-profdata" && \
-    ln -sf /usr/lib/llvm-21/bin/llvm-cov /usr/bin/llvm-cov && \
-    ln -sf /usr/lib/llvm-21/bin/llvm-profdata /usr/bin/llvm-profdata && \
+    install -m 0755 /usr/lib/llvm-22/bin/llvm-cov "$ESP_SYSROOT_BIN/llvm-cov" && \
+    install -m 0755 /usr/lib/llvm-22/bin/llvm-profdata "$ESP_SYSROOT_BIN/llvm-profdata" && \
+    ln -sf /usr/lib/llvm-22/bin/llvm-cov /usr/bin/llvm-cov && \
+    ln -sf /usr/lib/llvm-22/bin/llvm-profdata /usr/bin/llvm-profdata && \
     cargo install cargo-llvm-cov --locked
 
 # Miri, for ci.yml's host-crate leg. A second toolchain, never used for firmware:
