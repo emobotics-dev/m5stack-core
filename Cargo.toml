@@ -23,6 +23,7 @@ include = [
     "/tools/**",
     "/docs/**",
     "/build.rs",
+    "/linker-check/**",
     "/Cargo.toml",
     "/README.md",
     "/CHANGELOG.md",
