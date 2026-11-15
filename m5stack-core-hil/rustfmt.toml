@@ -7,4 +7,5 @@ imports_granularity = "Crate"
 reorder_imports = true
 group_imports = "StdExternalCrate"
 style_edition = "2024"
-wrap_comments = true
+# No `wrap_comments`: it wraps differently from one rustfmt build to the next (1.100's
+# rewrapped a dozen comments here), so a toolchain move would reformat untouched files.
