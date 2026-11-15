@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The build refuses a linker that mislinks the Wi-Fi blobs.** On an Xtensa target the
+  build script links `linker-check/gnu-relocs.o` (the jump-table relocation and the
+  `ASM_EXPAND` marker of Espressif's GNU-assembled blobs) with the consumer's linker and
+  checks the result. esp-clang's own `ld.lld` drops the in-place addends and links an image
+  that takes `Illegal` when Wi-Fi starts; rustc's unpatched rust-lld 23 crashes on the
+  marker. GNU ld and esp-llvm's `ld.lld` pass.
 - **`console::set_tap(&'static dyn Tap)`** registers a second reader of the
   console's output. The drain hands it every slice before the transmitter
   write, the `[CONSOLE-DROP` and `[CONSOLE-SHED` markers included, outside the
