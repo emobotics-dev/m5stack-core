@@ -162,6 +162,9 @@ pub struct FlashConfig {
     pub baud: Option<u32>,
     /// `--partition-table`. `None` uses espflash's built-in layout.
     pub partition_table: Option<PathBuf>,
+    /// Write over JTAG ([`crate::openocd`]) through the probe with this USB
+    /// serial, instead of over the ROM's serial link with espflash.
+    pub jtag: Option<String>,
 }
 
 /// The rate every board here is written at unless `hil.toml` says otherwise.
@@ -181,6 +184,7 @@ impl FlashConfig {
             flash_freq: Some("80mhz".into()),
             baud: Some(DEFAULT_WRITE_BAUD),
             partition_table: None,
+            jtag: None,
         }
     }
 
@@ -200,6 +204,7 @@ impl FlashConfig {
             flash_freq: Some("80mhz".into()),
             baud: Some(DEFAULT_WRITE_BAUD),
             partition_table: None,
+            jtag: None,
         }
     }
 
@@ -272,6 +277,9 @@ pub fn identity_of_elf(elf: &Path, hash_prefix_len: usize) -> Result<ExpectedIma
 /// # Errors
 /// If espflash cannot be run, or reports failure.
 pub fn flash_image(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), String> {
+    if let Some(serial) = &cfg.jtag {
+        return crate::openocd::write(cfg, serial, elf);
+    }
     let mut cmd = Command::new("espflash");
     cmd.args(["flash", "--chip", &cfg.chip, "--port", port, "--non-interactive"]);
     if let Some(t) = &cfg.partition_table {
