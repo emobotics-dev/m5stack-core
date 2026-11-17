@@ -95,6 +95,10 @@ pub struct BoardConfig {
     /// mistake unrecoverable rather than merely easy.
     pub flash_baud: Option<u32>,
     pub partition_table: Option<String>,
+    /// How to write an image: `"espflash"` (the default) over the ROM's serial
+    /// link, or `"openocd"` over JTAG ([`crate::openocd`]), which needs neither
+    /// the firmware nor that link. `"openocd"` needs a CoreS3 `mac`.
+    pub flash: Option<String>,
 }
 
 impl BoardConfig {
@@ -136,13 +140,29 @@ impl BoardConfig {
             }
             Some("serial-lines") => b.reset = Reset::SerialLines,
             Some("espflash") => b.reset = Reset::Espflash,
+            Some("openocd") => b.reset = Reset::OpenOcd { serial: self.jtag_serial("reset")? },
             Some(other) => {
                 return Err(format!(
-                    "unknown `reset` value `{other}`; use \"probe-rs\", \"serial-lines\" or \"espflash\""
+                    "unknown `reset` value `{other}`; use \"probe-rs\", \"serial-lines\", \"espflash\" or \"openocd\""
                 ));
             }
         }
+        match self.flash.as_deref() {
+            None | Some("espflash") => {}
+            Some("openocd") => {
+                self.jtag_serial("flash")?;
+            }
+            Some(other) => return Err(format!("unknown `flash` value `{other}`; use \"espflash\" or \"openocd\"")),
+        }
         Ok(b)
+    }
+
+    /// The probe serial OpenOCD selects the board by: its MAC, on an S3.
+    fn jtag_serial(&self, key: &str) -> Result<String, String> {
+        if self.chip.as_deref().is_some_and(|c| c != crate::openocd::CHIP) {
+            return Err(format!("`{key} = \"openocd\"` is written for the {}", crate::openocd::CHIP));
+        }
+        self.mac.clone().ok_or_else(|| format!("`{key} = \"openocd\"` needs `mac`: the probe is named by it"))
     }
 
     /// The flash settings for this board, over the defaults for its chip.
@@ -165,6 +185,9 @@ impl BoardConfig {
         }
         if let Some(v) = &self.partition_table {
             c.partition_table = Some(PathBuf::from(v));
+        }
+        if self.flash.as_deref() == Some("openocd") {
+            c.jtag.clone_from(&self.mac);
         }
         c
     }
@@ -423,9 +446,9 @@ mac = "AA:BB:CC:DD:EE:FF"
 
     #[test]
     fn an_unknown_reset_route_is_refused_with_the_alternatives() {
-        let c = Config::parse("[rigs.r.b]\nmac = \"m\"\nreset = \"openocd\"\n").expect("parses");
+        let c = Config::parse("[rigs.r.b]\nmac = \"m\"\nreset = \"jtag\"\n").expect("parses");
         let e = c.board(Some("r"), "b").expect("defined").to_board().expect_err("must refuse");
-        assert!(e.contains("openocd") && e.contains("probe-rs"), "{e}");
+        assert!(e.contains("jtag") && e.contains("probe-rs") && e.contains("openocd"), "{e}");
         assert!(e.contains("serial-lines") && e.contains("espflash"), "must list every route: {e}");
     }
 
@@ -493,5 +516,36 @@ mac = "AA:BB:CC:DD:EE:FF"
     fn an_inline_table_board_is_accepted() {
         let c = Config::parse("[rigs.bench]\ncores3 = { mac = \"AA:BB\" }\n").expect("parses");
         assert_eq!(c.board(Some("bench"), "cores3").expect("defined").mac.as_deref(), Some("AA:BB"));
+    }
+
+    /// The JTAG routes name the probe by the board's MAC, as `adapter serial`.
+    #[test]
+    fn openocd_routes_take_the_probe_from_the_mac() {
+        let c = Config::parse("[rigs.r.b]\nmac = \"24:58:7C:E9:32:48\"\nreset = \"openocd\"\nflash = \"openocd\"\n")
+            .expect("parses");
+        let b = c.board(Some("r"), "b").expect("defined");
+        assert_eq!(b.to_board().expect("ok").reset, Reset::OpenOcd { serial: "24:58:7C:E9:32:48".into() });
+        assert_eq!(b.to_flash_config().jtag.as_deref(), Some("24:58:7C:E9:32:48"));
+    }
+
+    /// Without a MAC there is no probe serial, and the S3's register is not another chip's.
+    #[test]
+    fn openocd_routes_refuse_what_they_cannot_address() {
+        for toml in [
+            "[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\nflash = \"openocd\"\n",
+            "[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\nreset = \"openocd\"\n",
+            "[rigs.r.b]\nmac = \"m\"\nchip = \"esp32\"\nflash = \"openocd\"\n",
+            "[rigs.r.b]\nmac = \"m\"\nflash = \"jtag\"\n",
+        ] {
+            let c = Config::parse(toml).expect("parses");
+            assert!(c.board(Some("r"), "b").expect("defined").to_board().is_err(), "{toml}");
+        }
+    }
+
+    /// espflash stays the writer unless a board asks for JTAG.
+    #[test]
+    fn espflash_writes_by_default() {
+        let c = Config::parse("[rigs.r.b]\nmac = \"m\"\n").expect("parses");
+        assert_eq!(c.board(Some("r"), "b").expect("defined").to_flash_config().jtag, None);
     }
 }

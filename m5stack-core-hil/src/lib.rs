@@ -42,6 +42,7 @@ pub mod gate;
 pub mod identity;
 pub mod listen;
 pub mod lock;
+pub mod openocd;
 pub mod report;
 pub mod serial;
 pub mod wait;

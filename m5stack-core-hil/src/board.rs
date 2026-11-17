@@ -159,6 +159,11 @@ pub enum Reset {
     /// lines driven from a subprocess instead of in-process, which is also why
     /// this one alone inherits the attach-after-reset race.
     Espflash,
+    /// Over JTAG, through Espressif's OpenOCD ([`crate::openocd`]), the probe
+    /// named by its USB serial. Needs neither the firmware nor the ROM's serial
+    /// link, so it resets a board whose image turned off the USB reset. Like
+    /// [`Reset::ProbeRs`], a core reset that keeps the console attached.
+    OpenOcd { serial: String },
 }
 
 /// A board, addressed by something stable.
@@ -293,6 +298,7 @@ pub fn hard_reset(board: &Board) -> Result<(), String> {
             }
             ("probe-rs", a)
         }
+        Reset::OpenOcd { serial } => return crate::openocd::reset(serial),
         Reset::Espflash => (
             "espflash",
             vec![
@@ -356,7 +362,7 @@ pub fn reset_attached(board: &Board, l: &mut Listener<DrainedSource>) -> Result<
     l.begin_capture();
     match &board.reset {
         // The port is NOT released: that is the whole point.
-        Reset::ProbeRs { .. } => hard_reset(board),
+        Reset::ProbeRs { .. } | Reset::OpenOcd { .. } => hard_reset(board),
         Reset::SerialLines => {
             // Held, so the lines are driven through the capture rather than
             // around it. `None` means a previous reconnect failed, which is a
