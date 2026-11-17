@@ -2,7 +2,7 @@
 name = "m5stack-core"
 version = "0.7.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 description = "Board support crate for M5Stack Fire27 and CoreS3 (ESP32/ESP32-S3)"
 repository = "https://github.com/emobotics-dev/m5stack-core"
@@ -252,17 +252,22 @@ thiserror-no-std    = "2.0.2"
 # not the floating `local` branch, so builds are reproducible. `cargo publish`
 # ignores [patch], so downstream consumers resolve the stock crates.io versions.
 [patch.crates-io]
-esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
-esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
-esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
-esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
-esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
-esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
-esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
+esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+# oxivgl at oxivgl#42's merge: LVGL's C toolchain is the image's (`ESP_TOOLCHAIN`), and
+# 0.9.2's build script cannot build without a GCC libc sysroot, which esp-ci does not carry.
+# Moves to the crates.io release that follows it.
+oxivgl       = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "d8889d6" }
+oxivgl-sys   = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "d8889d6" }
 # oxivgl's `rtos-sem` asks for the crates.io release; the examples use the fork.
 # Without this they resolve to two crates and the semaphore handle oxivgl returns
 # is a different type from the one esp-rtos registers.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
 
 [workspace]
 # `m5stack-core-build` is a HOST crate, and a member — including an implicit one,
@@ -421,17 +426,17 @@ oxivgl-sys           = { workspace = true }
 
 [workspace.dependencies]
 # esp-hal family (emobotics fork, pinned rev)
-esp-alloc            = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d", features = ["internal-heap-stats"] }
-esp-backtrace        = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d", features = ["panic-handler", "custom-halt", "colors", "println"] }
-esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
-esp-hal              = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d", features = ["unstable"] }
-esp-println          = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d", features = ["log-04", "colors", "timestamp"], default-features = false }
-esp-rtos             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d", features = ["embassy", "esp-radio"] }
+esp-alloc            = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", features = ["internal-heap-stats"] }
+esp-backtrace        = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", features = ["panic-handler", "custom-halt", "colors", "println"] }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+esp-hal              = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", features = ["unstable"] }
+esp-println          = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", features = ["log-04", "colors", "timestamp"], default-features = false }
+esp-rtos             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de", features = ["embassy", "esp-radio"] }
 # Native threads and semaphores. esp-rtos exposes neither on its own surface —
 # these are the primitives esp-radio's WiFi/BT internals use, registered by
 # `esp_rtos::start()`. Examples only: the library must stay crates.io-resolvable.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
-esp-sync             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "2458ef7260aa38982c1823731f7de57200e34c6d" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
+esp-sync             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "3853d8b7924cb847406730a9413f3a9df8b759de" }
 # CoreS3 logging/panic (USB-Serial-JTAG)
 panic-halt           = "1.0.0"
 rtt-target           = { version = "0.6.2", features = ["log"] }

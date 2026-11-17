@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # CI: build m5stack-core lib + examples for ESP32 and ESP32-S3.
 #
-# Runs inside registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9 — this
-# repo's own reference ESP-BSP CI image (built + pushed by build-ci-image.yml
-# from .forgejo/docker/Dockerfile). It carries the dual-board Xtensa `esp`
-# toolchain (esp32 + esp32s3) and — as of v3 — exports the full ESP cross-build
-# environment (PATH, LIBCLANG_PATH, BINDGEN_EXTRA_CLANG_ARGS) directly, so this
-# workflow needs no toolchain-plumbing step at all (see #11). Tags are immutable
-# and the runner fleet shares one podman store, so bump the `:vN` tag here +
-# in build-ci-image.yml + .devcontainer/Dockerfile in lockstep whenever the image
-# is rebuilt (see forgejo-instance docs/runners.md).
+# Runs inside registry:3000/emobotics/ci-images/esp-ci:v6, the CI image every ESP repo
+# shares (emobotics/ci-images): the `esp` toolchain 1.100.0.0 for both boards, esp-clang,
+# esp-llvm's ld.lld (named as the Xtensa linker through CARGO_TARGET_<TRIPLE>_LINKER),
+# libclang for bindgen, coverage tools and Miri. The image exports that environment, so
+# this workflow has no toolchain-plumbing step. Tags are immutable and the runner fleet
+# shares one podman store: a move to a new esp-ci is a tag change here and in
+# .devcontainer/Dockerfile (which builds on esp-dev, esp-ci plus the flashing tools).
 #
 # Self-hosted `rust`/`esp32` runners (runners 4–7 on wsdev2). The image is
 # pulled anonymously from the Forgejo registry, so no credentials block is
@@ -56,25 +54,45 @@ env:
 jobs:
   # ── fire27 / ESP32 ──────────────────────────────────────────────────────────
   #
-  # No toolchain-plumbing step in any leg: the m5stack-core-ci:v9 image exports
-  # PATH (xtensa linkers), LIBCLANG_PATH and BINDGEN_EXTRA_CLANG_ARGS itself.
-  # These green builds ARE the regression test that the image's exported env is
-  # complete — if it weren't, they would fail with `linker not found` or bindgen
-  # `inttypes.h not found` (see #11).
+  # No toolchain-plumbing step in any leg: esp-ci exports the linker, LIBCLANG_PATH and
+  # ESP_TOOLCHAIN itself. These green builds ARE the regression test that its exported
+  # environment is complete; the build script's linker check (linker-check/) proves the
+  # linker it names links the Wi-Fi blobs correctly.
   fire27-lib:
     name: fire27 lib
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Verify the devcontainer uses CI's toolchain image
+        run: |
+          # The devcontainer copies its toolchain from esp-dev, which is esp-ci plus the
+          # flashing tools, so a green local build means something about CI. No one builds
+          # it while the BSP is not developed on its own; a stale tag would go unseen.
+          ci=$(grep -oP 'ci-images/esp-ci:\Kv[0-9]+' .forgejo/workflows/ci.yml | sort -u)
+          dev=$(grep -oP 'ci-images/esp-dev:\Kv[0-9]+' .devcontainer/Dockerfile | sort -u)
+          if [ -z "$ci" ] || [ -z "$dev" ]; then
+            echo "Could not read both image tags (ci='$ci' dev='$dev') — fix this check."
+            exit 1
+          fi
+          if [ "$(echo "$ci" | wc -l)" -ne 1 ]; then
+            echo "ci.yml names more than one esp-ci tag:"; echo "$ci"; exit 1
+          fi
+          if [ "$ci" != "$dev" ]; then
+            echo "devcontainer toolchain image is stale:"
+            echo "  .forgejo/workflows/ci.yml  $ci"
+            echo "  .devcontainer/Dockerfile   $dev"
+            exit 1
+          fi
+          echo "devcontainer (esp-dev) and CI (esp-ci) share ci-images $ci"
       - name: Build lib (fire27 / ESP32)
         run: cargo build --release --features fire27
 
   fire27-full:
     name: fire27 all features
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -90,7 +108,7 @@ jobs:
   fire27-examples:
     name: fire27 examples
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -123,7 +141,7 @@ jobs:
   cores3-lib:
     name: cores3 lib
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -133,7 +151,7 @@ jobs:
   cores3-full:
     name: cores3 all features
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -149,7 +167,7 @@ jobs:
   cores3-examples:
     name: cores3 examples
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -179,7 +197,7 @@ jobs:
   host:
     name: host crates
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -235,7 +253,7 @@ jobs:
   fmt:
     name: rustfmt
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -244,7 +262,7 @@ jobs:
       # two host crates that `--workspace` does not reach. Without this leg the
       # tree drifts unnoticed — it had accumulated 429 diffs across 53 files
       # before anyone looked. `m5stack-core-hil` formats to its OWN
-      # rustfmt.toml (wider, wrapped comments); the other two take rustfmt's
+      # rustfmt.toml (wider, its own import order); the other two take rustfmt's
       # defaults, which is what that file says it intends.
       - name: rustfmt (BSP + examples)
         run: cargo fmt --check
@@ -261,7 +279,7 @@ jobs:
   miri:
     name: miri (host crates)
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -315,7 +333,7 @@ jobs:
       - miri
       - fmt
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/m5stack-core/m5stack-core-ci:v9
+    container: registry:3000/emobotics/ci-images/esp-ci:v6
     steps:
       - name: Verify every leg succeeded
         env:
