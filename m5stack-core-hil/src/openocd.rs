@@ -59,10 +59,50 @@ pub fn reset_commands() -> String {
     format!("init; halt; mww {RTC_CNTL_OPTION1:#x} 0; reset run; shutdown")
 }
 
-/// Write `image`, a merged image from offset 0, verify it, and start it.
+/// Write each `(file, flash offset)`, verify it, and start the app.
 #[must_use]
-pub fn write_commands(image: &Path) -> String {
-    format!("init; halt; program_esp {} 0x0 verify; mww {RTC_CNTL_OPTION1:#x} 0; reset run; shutdown", image.display())
+pub fn write_commands(parts: &[(PathBuf, usize)]) -> String {
+    use std::fmt::Write;
+    let mut c = String::from("init; halt; ");
+    for (file, offset) in parts {
+        let _ = write!(c, "program_esp {} {offset:#x} verify; ", file.display());
+    }
+    let _ = write!(c, "mww {RTC_CNTL_OPTION1:#x} 0; reset run; shutdown");
+    c
+}
+
+/// Where a merged image keeps its partition table, and the shape of an entry.
+const PARTITION_TABLE: usize = 0x8000;
+const ENTRY_LEN: usize = 32;
+const ENTRY_MAGIC: [u8; 2] = [0xAA, 0x50];
+const TYPE_APP: u8 = 0x00;
+
+/// The parts of a merged image that `espflash flash` writes too: everything
+/// before the first partition (bootloader, partition table), and each app
+/// partition up to the image's end. Data partitions are left out: a merged
+/// image fills them with 0xFF, and writing that erased the `nvs` a CoreS3 keeps
+/// its EEBUS identity in, so every write gave the station a new key.
+///
+/// # Errors
+/// If the image has no partition table or no app partition.
+pub fn regions(image: &[u8]) -> Result<Vec<(usize, &[u8])>, String> {
+    let table = image.get(PARTITION_TABLE..).ok_or("the image ends before its partition table")?;
+    let mut partitions = Vec::new();
+    for entry in table.as_chunks::<ENTRY_LEN>().0.iter().take_while(|e| e[..2] == ENTRY_MAGIC) {
+        let word = |at: usize| u32::from_le_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]]) as usize;
+        partitions.push((entry[2], word(4), word(8)));
+    }
+    let first = partitions.iter().map(|&(_, offset, _)| offset).min().ok_or("the image has no partition table")?;
+    let mut out = vec![(0, &image[..first.min(image.len())])];
+    for &(kind, offset, size) in &partitions {
+        if kind == TYPE_APP && offset < image.len() {
+            out.push((offset, &image[offset..image.len().min(offset + size)]));
+        }
+    }
+    if out.len() == 1 {
+        return Err("the image's partition table names no app".into());
+    }
+    Ok(out)
 }
 
 /// Run `commands`; the combined output, or an error naming the first failures.
@@ -91,8 +131,8 @@ pub fn reset(serial: &str) -> Result<(), String> {
     run(serial, &reset_commands()).map(|_| ())
 }
 
-/// Write `elf` to the board over JTAG, as the bootloader, partition table and
-/// app `espflash` would write, merged from offset 0.
+/// Write `elf` to the board over JTAG: the bootloader, partition table and app
+/// `espflash` would write, and nothing in between ([`regions`]).
 ///
 /// # Errors
 /// If the image cannot be built, or OpenOCD fails or does not verify it.
@@ -118,11 +158,22 @@ pub fn write(cfg: &FlashConfig, serial: &str, elf: &Path) -> Result<(), String> 
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    let result = run(serial, &write_commands(&image));
+    let merged = std::fs::read(&image).map_err(|e| format!("cannot read {}: {e}", image.display()));
     let _ = std::fs::remove_file(&image);
+    let merged = merged?;
+    let mut parts = Vec::new();
+    for (i, (offset, bytes)) in regions(&merged)?.into_iter().enumerate() {
+        let file = image.with_extension(format!("{i}.bin"));
+        std::fs::write(&file, bytes).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+        parts.push((file, offset));
+    }
+    let result = run(serial, &write_commands(&parts));
+    for (file, _) in &parts {
+        let _ = std::fs::remove_file(file);
+    }
     // OpenOCD exits 0 after `shutdown` even when `program_esp` failed in the batch.
     match result {
-        Ok(log) if verified(&log) => Ok(()),
+        Ok(log) if verified(&log, parts.len()) => Ok(()),
         Ok(log) => Err(format!(
             "OpenOCD wrote {} to probe {serial} without verifying it: {}",
             elf.display(),
@@ -132,10 +183,10 @@ pub fn write(cfg: &FlashConfig, serial: &str, elf: &Path) -> Result<(), String> 
     }
 }
 
-/// Whether `program_esp` vouched for the flash: either it wrote and verified,
-/// or its hash check found the image already there and skipped the write.
-fn verified(log: &str) -> bool {
-    log.contains("** Verify OK **") || log.contains("** Existing flash content matches **")
+/// Whether `program_esp` vouched for each of `writes`: either it wrote and
+/// verified, or its hash check found that part already there and skipped it.
+fn verified(log: &str, writes: usize) -> bool {
+    log.matches("** Verify OK **").count() + log.matches("** Existing flash content matches **").count() == writes
 }
 
 #[cfg(test)]
@@ -154,23 +205,57 @@ mod tests {
     /// the ROM, silent, looking like an image that does not boot.
     #[test]
     fn every_reset_clears_the_force_download_bit_first() {
-        for c in [reset_commands(), write_commands(Path::new("/i.bin"))] {
+        for c in [reset_commands(), write_commands(&[("/i.bin".into(), 0)])] {
             let clear = c.find("mww 0x6000812c 0").expect("clears the bit");
             assert!(clear < c.find("reset run").expect("resets"), "{c}");
         }
     }
 
-    /// Both of `program_esp`'s verdicts are hash checks; anything else is not one.
+    /// Both of `program_esp`'s verdicts are hash checks; every part needs one.
     #[test]
-    fn a_write_counts_only_with_a_verdict() {
-        assert!(verified("** Programming Finished in 50487 ms **\n** Verify Started **\n** Verify OK **"));
-        assert!(verified("** Verifying existing flash content **\n** Existing flash content matches **"));
-        assert!(!verified("** Programming Finished in 50487 ms **\n** Verify Failed **"));
-        assert!(!verified("** Programming Finished in 50487 ms **"));
+    fn a_write_counts_only_with_a_verdict_per_part() {
+        let ok = "** Programming Finished in 50487 ms **\n** Verify Started **\n** Verify OK **\n";
+        let same = "** Verifying existing flash content **\n** Existing flash content matches **\n";
+        assert!(verified(&format!("{ok}{same}"), 2));
+        assert!(!verified(ok, 2));
+        assert!(!verified("** Programming Finished in 50487 ms **\n** Verify Failed **", 1));
+        assert!(!verified("** Programming Finished in 50487 ms **", 1));
     }
 
     #[test]
-    fn a_write_is_verified() {
-        assert!(write_commands(Path::new("/i.bin")).contains("program_esp /i.bin 0x0 verify"));
+    fn every_part_is_written_at_its_offset_and_verified() {
+        let c = write_commands(&[("/a.bin".into(), 0), ("/b.bin".into(), 0x10000)]);
+        assert!(c.contains("program_esp /a.bin 0x0 verify") && c.contains("program_esp /b.bin 0x10000 verify"), "{c}");
+    }
+
+    /// The CoreS3 layout: `nvs` at 0x9000, `phy_init` at 0xf000, the app at 0x10000.
+    fn merged(app_len: usize) -> Vec<u8> {
+        let mut image = vec![0xFF; 0x10000 + app_len];
+        let entries: [(u8, u8, u32, u32); 3] =
+            [(1, 2, 0x9000, 0x6000), (1, 1, 0xf000, 0x1000), (0, 0, 0x10000, 0x80_0000)];
+        for (i, (kind, sub, offset, size)) in entries.into_iter().enumerate() {
+            let e = &mut image[PARTITION_TABLE + i * ENTRY_LEN..][..ENTRY_LEN];
+            e[..4].copy_from_slice(&[0xAA, 0x50, kind, sub]);
+            e[4..8].copy_from_slice(&offset.to_le_bytes());
+            e[8..12].copy_from_slice(&size.to_le_bytes());
+        }
+        image
+    }
+
+    /// What the firmware keeps in its data partitions survives a write.
+    #[test]
+    fn the_data_partitions_are_not_written() {
+        let image = merged(0x123);
+        let parts = regions(&image).expect("regions");
+        let spans: Vec<(usize, usize)> = parts.iter().map(|(o, b)| (*o, b.len())).collect();
+        assert_eq!(spans, [(0, 0x9000), (0x10000, 0x123)]);
+    }
+
+    #[test]
+    fn an_image_without_an_app_is_refused() {
+        let mut image = merged(0);
+        image.truncate(0x10000);
+        assert!(regions(&image).is_err());
+        assert!(regions(&[0xFF; 0x100]).is_err());
     }
 }
