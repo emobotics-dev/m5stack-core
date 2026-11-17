@@ -41,7 +41,7 @@ Exactly one board feature must be enabled. Orthogonal opt-ins:
 | `identity` | enforced firmware build identity — `app_desc!()`'s version field becomes the consumer's git commit + dirty state (**implies `app-desc`**) | (via `app-desc`) |
 | `heap` | `mem::init_heap` — BSP owns the global heap (DRAM regions + HIL-proven per-board sizes) | `esp-alloc`, (`app-desc`) |
 | `psram` | external-PSRAM region + checked `psram_box`/`psram_vec` (**implies `heap`**) | (via `heap`) |
-| `console-serial` | the `io::console` serial transport (UART0 / USB-Serial-JTAG); **off** = R9 production backstop (no serial symbols, panic still breadcrumbs + halts) | — |
+| `console-serial` | the `io::console` serial transport (UART0 / USB-Serial-JTAG); **off** = R9 production backstop (no serial symbols, panic still breadcrumbs + resets) | — |
 | `panic-handler` | BSP-provided `#[panic_handler]` → `io::console::on_panic` (opt in, or supply your own) | — |
 | `multicore` | `board::run_app_core` — park + start the APP core on an esp-rtos `InterruptExecutor` | `esp-rtos` |
 | `serial-cmd` | `io::serial_cmd` HIL command endpoint | — |
@@ -514,8 +514,9 @@ pipeline AND the per-target hardware. No `esp-println`/`esp-backtrace`/RTT.
   `PREV_PANIC`, the **stable** strings
   the HIL crash detector greps; treat as contract.
 - **`on_panic(&PanicInfo) -> !`** — writes an RTC-persistent breadcrumb
-  (`{file, message digest}`) *before* a best-effort transport print, then halts
-  (the RWDT recovers). Installed for you by the **`panic-handler`** feature.
+  (`{file, line, column, message head, message digest}`) *before* a best-effort
+  transport print. It arms the RWDT first, which resets the chip 1 s later even
+  if the print hangs; with a debugger attached it halts instead. Installed for you by the **`panic-handler`** feature.
 - **`take_panic_breadcrumb() -> Option<PanicCrumb>`** — call once at boot, before
   `install`, and log the result: a previous-run panic survives reset and is
   reported once as the `PREV_PANIC` line — the cross-transport fault contract,
@@ -534,7 +535,7 @@ boundary and ends in ` [CONSOLE-TRUNC]`.
 
 With the **`console-serial`** feature off (R9), the transport compiles out
 entirely: `log!` is a no-op into the ring, `install` only registers the backend,
-and `on_panic` still breadcrumbs + halts — zero serial surface.
+and `on_panic` still breadcrumbs + resets — zero serial surface.
 
 ### Key types
 

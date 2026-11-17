@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`board::cores3::power_reasons(i2c)`** reads why the AXP2101 last switched on
+  and off; `PowerReasons::off_by_protection()` tells an undervoltage, overvoltage
+  or overtemperature trip from a key or software power-off.
 - **The build refuses a linker that mislinks the Wi-Fi blobs.** On an Xtensa target the
   build script links `linker-check/gnu-relocs.o` (the jump-table relocation and the
   `ASM_EXPAND` marker of Espressif's GNU-assembled blobs) with the consumer's linker and
@@ -28,6 +31,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A panic resets the board.** `console::on_panic` halted for an RWDT the
+  consumer may not have armed, and the board stayed dark. It now arms the RWDT
+  itself before anything else, for 1 s, and halts only with a debugger attached.
+- **`PanicCrumb` holds bytes, not a `&'static str`.** Breaking: the `location`
+  field is gone; use `file()`, `line`, `column` and `message()`, or print the
+  crumb with `{}`. The pointer had read back as zeros after a reset.
 - **On upstream esp-hal main**: `esp-radio` `=1.0.0-beta.2`,
   `esp-radio-rtos-driver` `0.4.2`; local and example builds take the fork's
   `local-main`, which is upstream main rebased plus our commits. Breaking for

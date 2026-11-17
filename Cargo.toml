@@ -73,7 +73,7 @@ serial-cmd = []
 # enable in production.
 test-fault-inject = []
 # Export the `#[panic_handler]` symbol from the BSP (body = io::console::on_panic
-# — RTC breadcrumb + best-effort print + halt). Off by default so a consumer can
+# — RTC breadcrumb + best-effort print + reset). Off by default so a consumer can
 # provide its own; a binary opts in instead of hand-rolling the one-line wrapper.
 panic-handler = []
 # Multicore app-core harness (board::run_app_core): parks + starts the APP core
@@ -84,7 +84,7 @@ multicore = ["dep:esp-rtos"]
 # `console::install`'s `Some(serial)` path + the panic transport print. With it
 # OFF (R9 production backstop) none of those symbols link: `log!` is a no-op into
 # the ring, `install` can only register the backend, and `on_panic` still writes
-# the RTC breadcrumb and halts (RWDT recovers) — just with no serial surface.
+# the RTC breadcrumb and resets — just with no serial surface.
 console-serial = []
 # esp-idf application descriptor (`app_desc!`, `app_elf_sha256()`): a fixed,
 # ELF-mapped struct (project name/version/build time/ELF content hash) that a

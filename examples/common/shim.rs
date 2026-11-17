@@ -24,12 +24,7 @@ pub fn init_console(spawner: Spawner, serial: SerialResources) -> Console {
         },
     );
     if let Some(c) = crumb {
-        log::warn!(
-            "{} @ {} (reason {:#010x})",
-            console::markers::PREV_PANIC,
-            c.location,
-            c.reason
-        );
+        log::warn!("{} @ {c}", console::markers::PREV_PANIC);
     }
     console
 }
