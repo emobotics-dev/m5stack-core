@@ -53,7 +53,7 @@ use embassy_time::{Duration, Timer};
 use crate::board::spi2::Spi2Resources;
 use crate::board::{SoftwareInterrupts, SystemResources};
 use crate::driver::aw9523b::{Aw9523bDriver, Aw9523bError, Aw9523bResources};
-use crate::driver::axp2101::{Axp2101Driver, Axp2101Error};
+use crate::driver::axp2101::{Axp2101Driver, Axp2101Error, PowerReasons};
 use crate::io::shared_i2c::SharedI2cBus;
 
 /// AXP2101 PMIC I2C address on CoreS3.
@@ -187,6 +187,12 @@ pub async fn power_display_reset(i2c: &'static SharedI2cBus) {
 /// that as a fresh power-on.
 pub async fn power_off(i2c: &'static SharedI2cBus) -> Result<(), Axp2101Error> {
     Axp2101Driver::new(i2c, AXP2101_ADDR).power_off().await
+}
+
+/// Why the AXP2101 last switched the board on and off: a power-off by a
+/// protection is a fault the board survived only because someone pressed a key.
+pub async fn power_reasons(i2c: &'static SharedI2cBus) -> Result<PowerReasons, Axp2101Error> {
+    Axp2101Driver::new(i2c, AXP2101_ADDR).power_reasons().await
 }
 
 /// Whether USB is powering the board: the AXP2101's VBUS-good flag.

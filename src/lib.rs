@@ -98,7 +98,7 @@ pub use {esp_alloc, esp_hal};
 
 /// BSP-provided `#[panic_handler]` (opt in with the `panic-handler` feature).
 /// Body is [`io::console::on_panic`]: record the RTC breadcrumb, best-effort
-/// drain the ring over the raw transport, then halt and let the RWDT recover.
+/// drain the ring over the raw transport, then reset (halt under a debugger).
 /// A consumer that wants its own panic policy simply leaves the feature off.
 #[cfg(feature = "panic-handler")]
 #[panic_handler]

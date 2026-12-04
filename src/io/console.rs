@@ -34,6 +34,7 @@ use embedded_io_async::Write as _;
 use esp_hal::ram;
 use esp_hal::system::Cpu;
 use esp_sync::RawMutex;
+use esp_sync::raw::RawLock as _;
 use heapless::String;
 
 use super::console_line::{self, LINE_CAP};
@@ -775,34 +776,15 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
 
 // ---- RTC-persistent panic breadcrumb (R8) ----
 
-/// Marks a written crumb, distinguishing a real breadcrumb from uninitialised
-/// RTC RAM after a cold boot / power cycle.
-const CRUMB_MAGIC: u32 = 0x6D35_C0DE;
-
-// Breadcrumb word layout in the RTC-fast persistent array.
-const CRUMB_MAGIC_IDX: usize = 0;
-const CRUMB_REASON_IDX: usize = 1;
-const CRUMB_FILE_PTR_IDX: usize = 2;
-const CRUMB_FILE_LEN_IDX: usize = 3;
-
-/// Breadcrumb in RTC-fast RAM as `[magic, reason, file_ptr, file_len]`.
+/// The breadcrumb in RTC-fast RAM, laid out by [`super::panic_crumb`].
 /// `#[ram(unstable(rtc_fast, persistent))]` keeps it out of the data-init that
-/// runs on a watchdog/software reset, so it survives the RWDT recovery that
-/// follows a panic — exactly the window R8 needs. A `[u32; 4]` (not a struct)
-/// because esp-hal's persistent section requires `Persistable`, which is
-/// implemented for primitive arrays; `usize` is 32-bit on these chips, so the
-/// `.rodata` file-`&str` pointer + length fit in a `u32` each. The pointer is
-/// valid to reconstruct because the crumb only survives a *warm* reset of the
-/// *same* firmware image.
+/// runs on a software or watchdog reset, so the reset that ends a panic
+/// ([`halt`]) hands it to the next boot.
 #[ram(unstable(rtc_fast, persistent))]
-static mut PANIC_CRUMB: [u32; 4] = [0; 4];
+static mut PANIC_CRUMB: [u32; super::panic_crumb::WORDS] = [0; super::panic_crumb::WORDS];
 
-/// A panic breadcrumb recovered from the previous run: `location` is the panic
-/// file, `reason` a 32-bit digest of the panic message.
-pub struct PanicCrumb {
-    pub location: &'static str,
-    pub reason: u32,
-}
+/// A panic recovered from the previous run.
+pub use super::panic_crumb::Crumb as PanicCrumb;
 
 /// FNV-1a 32-bit digest of the panic message — the R8 "reason-digest".
 fn reason_digest(s: &str) -> u32 {
@@ -817,18 +799,20 @@ fn reason_digest(s: &str) -> u32 {
 /// Record the panic breadcrumb (file location + message digest) in
 /// RTC-persistent RAM before halting. Called by [`on_panic`].
 fn write_panic_crumb(info: &core::panic::PanicInfo<'_>, msg: &str) {
-    let (file_ptr, file_len) = info
+    let (file, line, column) = info
         .location()
-        .map(|l| (l.file().as_ptr() as usize, l.file().len()))
-        .unwrap_or((0, 0));
-    let mut crumb = [0u32; 4];
-    crumb[CRUMB_MAGIC_IDX] = CRUMB_MAGIC;
-    crumb[CRUMB_REASON_IDX] = reason_digest(msg);
-    crumb[CRUMB_FILE_PTR_IDX] = file_ptr as u32;
-    crumb[CRUMB_FILE_LEN_IDX] = file_len as u32;
-    // SAFETY: panic context is single-threaded and terminal; the only other
+        .map_or(("?", 0, 0), |l| (l.file(), l.line(), l.column()));
+    // SAFETY: only the context that claimed the panic line writes; the only other
     // access is `take_panic_breadcrumb` at boot before any task runs.
-    unsafe { core::ptr::addr_of_mut!(PANIC_CRUMB).write(crumb) };
+    let words = unsafe { &mut *core::ptr::addr_of_mut!(PANIC_CRUMB) };
+    super::panic_crumb::encode(
+        words,
+        file,
+        line,
+        column,
+        info.message(),
+        reason_digest(msg),
+    );
 }
 
 /// Read and clear the previous run's panic breadcrumb, if any. Call **once** at
@@ -838,25 +822,10 @@ fn write_panic_crumb(info: &core::panic::PanicInfo<'_>, msg: &str) {
 pub fn take_panic_breadcrumb() -> Option<PanicCrumb> {
     // SAFETY: called once at boot before any task runs — no concurrent access.
     unsafe {
-        let ptr = core::ptr::addr_of_mut!(PANIC_CRUMB);
-        let c = ptr.read();
-        if c[CRUMB_MAGIC_IDX] != CRUMB_MAGIC {
-            return None;
-        }
-        (*ptr)[CRUMB_MAGIC_IDX] = 0; // clear in place → reported exactly once
-        let file_ptr = c[CRUMB_FILE_PTR_IDX] as usize;
-        let location = if file_ptr != 0 {
-            core::str::from_utf8_unchecked(core::slice::from_raw_parts(
-                file_ptr as *const u8,
-                c[CRUMB_FILE_LEN_IDX] as usize,
-            ))
-        } else {
-            "?"
-        };
-        Some(PanicCrumb {
-            location,
-            reason: c[CRUMB_REASON_IDX],
-        })
+        let words = &mut *core::ptr::addr_of_mut!(PANIC_CRUMB);
+        let crumb = super::panic_crumb::decode(words);
+        super::panic_crumb::clear(words); // reported exactly once
+        crumb
     }
 }
 
@@ -864,11 +833,12 @@ pub fn take_panic_breadcrumb() -> Option<PanicCrumb> {
 /// into the ring (alongside the pre-panic context that's already there), then
 /// **synchronously drains the ring** via the raw FIFO poker — the async drain
 /// task is gone (or never started) so it can't service the ring for us. After
-/// the drain, halts so the fault stays visible. No stack walk: message-only
+/// the drain, resets, or halts under a debugger. No stack walk: message-only
 /// on both targets (deliberate, symmetric), which is why neither `esp-backtrace`
 /// nor `esp-println` is pulled in. The binary's `#[panic_handler]` is a
 /// one-line wrapper around this.
 pub fn on_panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    arm_panic_reset();
     // Push the panic into the ring. Producer-side is unchanged from any
     // normal log: brief CS, no await.
     // The first panic owns the line and the breadcrumb. A second, on the other
@@ -891,7 +861,7 @@ pub fn on_panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // pure defect signal — it cannot be produced by the one path allowed to
     // overwrite. Compiled
     // out in a serial-free build (R9) — the RTC breadcrumb above is the contract;
-    // here we just halt and let the RWDT recover.
+    // here we reset (`halt`) and the next boot reports the crumb.
     #[cfg(feature = "console-serial")]
     let _ = PANIC_CHUNK.with(|chunk| {
         loop {
@@ -911,8 +881,42 @@ static PANIC_LINE: Slot = Slot::new(String::new());
 #[cfg(feature = "console-serial")]
 static PANIC_CHUNK: Claimed<[u8; 64]> = Claimed::new([0; 64]);
 
+/// How long the panic print may take before the watchdog resets the chip.
+const PANIC_RESET: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(1);
+
+/// Arm the RTC watchdog for [`PANIC_RESET`], unless a debugger is attached.
+///
+/// The reset must need no lock: whatever panicked, or the other core, may hold
+/// it. `software_reset` takes the clock tree's and can panic or wait there.
+fn arm_panic_reset() {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    // Once: a panic raised in here comes back through `on_panic`.
+    if esp_hal::debugger::debugger_connected() || ARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: the application that owned the watchdog has ended in this panic.
+    let timer = unsafe { esp_hal::peripherals::RTC_TIMER::steal() };
+    let mut rwdt = esp_hal::rtc_cntl::Rtc::new(timer).rwdt;
+    // Fed first: the application may have armed it, and its count may be past ours.
+    rwdt.feed();
+    rwdt.set_timeout(esp_hal::rtc_cntl::RwdtStage::Stage0, PANIC_RESET);
+    rwdt.enable();
+}
+
+/// The end of a panic: wait for the watchdog [`arm_panic_reset`] armed, with
+/// everything stopped that could still feed it, or for the debugger.
 fn halt() -> ! {
+    // SAFETY: never released; the chip resets, or a debugger takes over.
+    let _ = unsafe { esp_sync::raw::SingleCoreInterruptLock.enter() };
+    let other = match Cpu::current() {
+        Cpu::ProCpu => Cpu::AppCpu,
+        Cpu::AppCpu => Cpu::ProCpu,
+    };
+    // SAFETY: as above, nothing runs on the other core again.
+    unsafe {
+        esp_hal::system::CpuControl::new(esp_hal::peripherals::CPU_CTRL::steal()).park_core(other);
+    }
     loop {
-        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        core::sync::atomic::compiler_fence(Ordering::SeqCst);
     }
 }

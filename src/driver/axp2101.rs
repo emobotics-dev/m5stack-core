@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Minimal AXP2101 PMIC driver for M5Stack CoreS3 (I2C 0x34).
 //!
-//! Only DLDO1 (backlight), battery voltage ADC, VBUS detection and soft
-//! power-off are used.
+//! Only DLDO1 (backlight), battery voltage ADC, VBUS detection, soft
+//! power-off and the power-on/off sources are used.
 //!
 //! Register map (XPowersLib `isVbusGood`, M5Unified `isVBUS`):
 //!   0x00  Power status    bit 5 = VBUS good (bit 3 is battery-connected)
 //!   0x10  Common config   bit 0 = soft power-off (also PWRON-shut / PWROK / discharge)
+//!   0x20  Power-on source  one bit per source, see `io::pmic`
+//!   0x21  Power-off source one bit per source, see `io::pmic`
 //!   0x34  VBAT ADC high   bits[5:0] = high 6 bits of 14-bit reading (1 mV/LSB)
 //!   0x35  VBAT ADC low    bits[7:0] = low 8 bits
 //!   0x90  LDO enable      bit 7 = DLDO1 enable
@@ -41,6 +43,16 @@ pub enum Axp2101Error {
     #[error("Voltage out of range")]
     VoltageOutOfRange,
 }
+
+/// REG 0x20: what switched the PMIC on, one bit per source (XPowersLib
+/// `getPowerOnSource`).
+const REG_PWRON_STATUS: u8 = 0x20;
+/// REG 0x21: what last switched it off (XPowersLib `getPowerOffSource`). Kept
+/// while the PMIC stays powered, by battery or VBUS, so a boot reads the cause
+/// of the power-off before it.
+const REG_PWROFF_STATUS: u8 = 0x21;
+
+pub use crate::io::pmic::PowerReasons;
 
 pub struct Axp2101Driver {
     i2c: &'static SharedI2cBus,
@@ -142,6 +154,13 @@ impl Axp2101Driver {
         debug!("AXP2101 rd 0x{:02x} = 0x{:02x}", REG_VBAT_H + 1, lo_buf[0]);
         let raw = ((hi as u16 & 0x3F) << 8) | lo_buf[0] as u16;
         Ok(raw)
+    }
+
+    /// Why the PMIC last switched on and off.
+    pub async fn power_reasons(&mut self) -> Result<PowerReasons, Axp2101Error> {
+        let on = self.read_reg(REG_PWRON_STATUS).await?;
+        let off = self.read_reg(REG_PWROFF_STATUS).await?;
+        Ok(PowerReasons { on, off })
     }
 
     /// Returns true if VBUS (USB power) is present.
