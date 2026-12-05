@@ -503,7 +503,7 @@ impl Source for SerialSource {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::os::fd::{AsFd, OwnedFd};
 
     use nix::{
@@ -516,7 +516,7 @@ mod tests {
 
     /// A pseudo-terminal: `(controller, the port's path)`. Its controller side
     /// is the board's end of the wire; a new port starts cooked, echo on.
-    fn pty() -> (File, String) {
+    pub(crate) fn pty() -> (File, String) {
         let controller = pty::posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY).expect("posix_openpt");
         pty::grantpt(&controller).expect("grantpt");
         pty::unlockpt(&controller).expect("unlockpt");
@@ -525,7 +525,7 @@ mod tests {
     }
 
     /// What the board receives back within `wait`.
-    fn returned(controller: &mut File, wait: Duration) -> Vec<u8> {
+    pub(crate) fn returned(controller: &mut File, wait: Duration) -> Vec<u8> {
         let timeout = PollTimeout::try_from(wait).expect("a short wait");
         let ready = poll::poll(&mut [PollFd::new(controller.as_fd(), PollFlags::POLLIN)], timeout).expect("poll");
         let mut back = vec![0u8; 4096];
