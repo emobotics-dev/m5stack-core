@@ -695,10 +695,18 @@ pub async fn send_record(text: &str) -> Result<(), RecordError> {
     }
 }
 
+/// A write the port's reader has not taken for this long: nobody reads it.
+#[cfg(feature = "console-serial")]
+const UNREAD_AFTER: embassy_time::Duration = embassy_time::Duration::from_millis(100);
+/// While nobody reads the port, how long a write tries it again.
+#[cfg(feature = "console-serial")]
+const UNREAD_PROBE: embassy_time::Duration = embassy_time::Duration::from_millis(1);
+
 /// The single console writer: pulls contiguous slices from the ring and
 /// writes them via the target's async TX sink. `write_all().await` parks on
 /// the TX-done IRQ when the FIFO is full — no spin, no interrupts-off, no
-/// cross-core contention. When the ring is empty, awaits [`DRAIN_SIGNAL`]
+/// cross-core contention — for at most [`UNREAD_AFTER`]: a USB port nobody
+/// reads never empties its FIFO, and the tap must not wait for one. When the ring is empty, awaits [`DRAIN_SIGNAL`]
 /// (woken by every producer write). Spawn once from the binary's main
 /// (fire27: pass `tx.into_async()`; cores3: the split TX is already async).
 #[cfg(feature = "console-serial")]
@@ -716,6 +724,8 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
     // truncated line and an orphan tail. Emit only when TX is at a line start.
     let mut at_line_start = true;
     let mut last_drop_report = embassy_time::Instant::now();
+    // Bytes the port was not read for: written to the tap, not to the port.
+    let mut unread: u32 = 0;
     loop {
         // In one lock: a shed gap the reader has reached, the next slice (which
         // stops at the following gap), and any overwrite count.
@@ -767,10 +777,33 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
         }
         // Freed `n` bytes — wake any back-pressuring producer (the :cat dump).
         SPACE_SIGNAL.signal(());
+        // The port's reader is back: say what it missed, at a line start.
+        if unread > 0 && at_line_start {
+            let mut mark: String<48> = String::new();
+            let _ = write!(mark, "\r\n[CONSOLE-UNREAD {unread}B]\r\n");
+            if embassy_time::with_timeout(UNREAD_PROBE, tx.write_all(mark.as_bytes()))
+                .await
+                .is_ok()
+            {
+                unread = 0;
+            }
+        }
         // Write outside the lock — `.await` is NEVER inside the ring CS.
         at_line_start = scratch[n - 1] == b'\n';
         TAP.feed(&scratch[..n]);
-        let _ = tx.write_all(&scratch[..n]).await;
+        // A USB console nobody reads keeps its FIFO full and the write never
+        // ends: bounded, so the tap still gets the log. Probed briefly after.
+        let bound = if unread > 0 {
+            UNREAD_PROBE
+        } else {
+            UNREAD_AFTER
+        };
+        if embassy_time::with_timeout(bound, tx.write_all(&scratch[..n]))
+            .await
+            .is_err()
+        {
+            unread = unread.saturating_add(u32::try_from(n).unwrap_or(u32::MAX));
+        }
     }
 }
 
