@@ -20,12 +20,12 @@
 //! the port*, and a byte returns it immediately; `t` governs only how often we
 //! wake while the board is **silent**.
 //!
-//! Termios is set with `stty` rather than a serial crate: it is already a hard
-//! requirement of every script here, and adopting a second port abstraction
-//! with its own idea of a baud rate costs more than it saves. `libc` is taken
-//! for the one thing `stty` cannot do — driving the modem control lines for a
-//! reset ([`LineControl`]). That is a reset, not a configuration, and is not an
-//! argument for rewriting the termios setup that works.
+//! Termios is set with `libc`'s `tcsetattr` on the descriptor just opened, not
+//! with a serial crate (a second port abstraction with its own idea of a baud
+//! rate) and not with `stty`: a new port starts cooked with **echo on**, and
+//! starting a process to switch that off left milliseconds in which the board's
+//! backlog came straight back to it as console commands. A board logging `WARN`
+//! reset itself on every open that way, `R` being its reset verb.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -34,13 +34,14 @@ use std::{
         fd::AsRawFd,
         unix::fs::{FileTypeExt, OpenOptionsExt},
     },
-    process::Command,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
+
+use nix::sys::termios::{self, BaudRate, ControlFlags, LocalFlags, SetArg, SpecialCharacterIndices};
 
 use crate::listen::Source;
 
@@ -68,7 +69,7 @@ impl SerialSource {
     /// Open `path` raw at `baud` and configure a kernel read timeout.
     ///
     /// # Errors
-    /// If `stty` cannot configure the port, or the port cannot be opened.
+    /// If the port cannot be opened, or its termios cannot be set.
     /// Both are terminal for a run: a port that cannot be configured cannot be
     /// trusted to deliver bytes intact.
     pub fn open(path: &str, baud: u32) -> io::Result<Self> {
@@ -87,13 +88,11 @@ impl SerialSource {
                 ),
             ));
         }
-        // OPEN FIRST, CONFIGURE SECOND. Configuring via a descriptor `stty`
-        // then closes leaves a window in which the discipline can lapse to the
-        // driver's defaults — cooked mode with **echo on**, which types the
-        // board's own log back at it and can issue console commands nobody
-        // typed. The window is widest right after a reset, which is when the
-        // identity is in flight. Holding the descriptor across the
-        // configuration removes it.
+        // OPEN FIRST, CONFIGURE SECOND, in the very next call. A new port is
+        // cooked with **echo on**, which types the board's own log back at it
+        // and can issue console commands nobody typed; configuring from a
+        // second process (`stty`) left milliseconds for that, widest right
+        // after a reset, when the identity and a backlog are in flight.
         //
         // `io::Error`'s Display is bare, so the path is added: a failure that
         // does not name the port sends the reader to the wrong board.
@@ -102,44 +101,30 @@ impl SerialSource {
             .write(true)
             .open(path)
             .map_err(|e| io::Error::new(e.kind(), format!("{path}: {e}")))?;
-        Self::configure(path, baud)?;
+        Self::configure(&port, path, baud)?;
         Ok(Self { port, path: path.to_string() })
     }
 
-    /// Put the port in the exact discipline a capture needs.
+    /// Put the port in the exact discipline a capture needs, in one
+    /// `tcsetattr`.
     ///
     /// Without `clocal` a read can block or hang up on carrier. Without
     /// `-hupcl`, **closing** the port lowers DTR — the line `esptool` pulses to
     /// reset this chip — so an ordinary close could reboot the board just
     /// measured. `-crtscts` disables flow control the CDC device lacks.
-    fn configure(path: &str, baud: u32) -> io::Result<()> {
-        let out = Command::new("stty")
-            .args([
-                "-F",
-                path,
-                &baud.to_string(),
-                "raw",
-                "-echo",
-                "-echoe",
-                "-echok",
-                "-echoctl",
-                "-echoke",
-                "clocal",
-                "-hupcl",
-                "-crtscts",
-                "min",
-                "0",
-                "time",
-                &VTIME_DECISECONDS.to_string(),
-            ])
-            .output()?;
-        if !out.status.success() {
-            return Err(io::Error::other(format!(
-                "stty failed for {path}: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            )));
-        }
-        Ok(())
+    fn configure(port: &File, path: &str, baud: u32) -> io::Result<()> {
+        let speed = speed(baud).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, format!("{path}: no termios speed for {baud}"))
+        })?;
+        let mut t = termios::tcgetattr(port).map_err(|e| os(path, "tcgetattr", e))?;
+        termios::cfmakeraw(&mut t);
+        t.local_flags.remove(LocalFlags::ECHOE | LocalFlags::ECHOK | LocalFlags::ECHOCTL | LocalFlags::ECHOKE);
+        t.control_flags.insert(ControlFlags::CLOCAL | ControlFlags::CREAD);
+        t.control_flags.remove(ControlFlags::HUPCL | ControlFlags::CRTSCTS);
+        t.control_chars[SpecialCharacterIndices::VMIN as usize] = 0;
+        t.control_chars[SpecialCharacterIndices::VTIME as usize] = VTIME_DECISECONDS;
+        termios::cfsetspeed(&mut t, speed).map_err(|e| os(path, "cfsetspeed", e))?;
+        termios::tcsetattr(port, SetArg::TCSANOW, &t).map_err(|e| os(path, "tcsetattr", e))
     }
 
     /// Find a process holding `path` open, by walking `/proc/*/fd`.
@@ -439,7 +424,7 @@ impl ControlPort {
     /// whoever is capturing, and this may be opened while that capture is live.
     ///
     /// # Errors
-    /// If the port cannot be opened, or `stty` cannot clear `hupcl`.
+    /// If the port cannot be opened, or `hupcl` cannot be cleared.
     pub fn open(path: &str) -> io::Result<Self> {
         // `O_NONBLOCK` because opening a tty **blocks until carrier** unless
         // `clocal` is already set, and `clocal` is one of the things this is
@@ -457,15 +442,35 @@ impl ControlPort {
         // Applied while we hold the descriptor, for the same reason
         // `SerialSource::open` configures after opening: a setting made by a
         // process that immediately closes the port need not outlive it.
-        let out = Command::new("stty").args(["-F", path, "-hupcl", "clocal"]).output()?;
-        if !out.status.success() {
-            return Err(io::Error::other(format!(
-                "stty could not clear hupcl on {path}: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            )));
-        }
+        let mut t = termios::tcgetattr(&port).map_err(|e| os(path, "tcgetattr", e))?;
+        t.control_flags.insert(ControlFlags::CLOCAL);
+        t.control_flags.remove(ControlFlags::HUPCL);
+        termios::tcsetattr(&port, SetArg::TCSANOW, &t).map_err(|e| os(path, "tcsetattr", e))?;
         Ok(Self { port })
     }
+}
+
+/// The termios rate for `baud`, for the rates a board's console runs at.
+fn speed(baud: u32) -> Option<BaudRate> {
+    Some(match baud {
+        9_600 => BaudRate::B9600,
+        19_200 => BaudRate::B19200,
+        38_400 => BaudRate::B38400,
+        57_600 => BaudRate::B57600,
+        115_200 => BaudRate::B115200,
+        230_400 => BaudRate::B230400,
+        460_800 => BaudRate::B460800,
+        921_600 => BaudRate::B921600,
+        1_000_000 => BaudRate::B1000000,
+        2_000_000 => BaudRate::B2000000,
+        _ => return None,
+    })
+}
+
+/// An OS error, naming the port and the call.
+fn os(path: &str, call: &str, e: nix::Error) -> io::Error {
+    let e = io::Error::from(e);
+    io::Error::new(e.kind(), format!("{path}: {call}: {e}"))
 }
 
 impl LineControl for ControlPort {
@@ -499,7 +504,75 @@ impl Source for SerialSource {
 
 #[cfg(test)]
 mod tests {
+    use std::os::fd::{AsFd, OwnedFd};
+
+    use nix::{
+        fcntl::OFlag,
+        poll::{self, PollFd, PollFlags, PollTimeout},
+        pty,
+    };
+
     use super::*;
+
+    /// A pseudo-terminal: `(controller, the port's path)`. Its controller side
+    /// is the board's end of the wire; a new port starts cooked, echo on.
+    fn pty() -> (File, String) {
+        let controller = pty::posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY).expect("posix_openpt");
+        pty::grantpt(&controller).expect("grantpt");
+        pty::unlockpt(&controller).expect("unlockpt");
+        let path = pty::ptsname_r(&controller).expect("ptsname_r");
+        (File::from(OwnedFd::from(controller)), path)
+    }
+
+    /// What the board receives back within `wait`.
+    fn returned(controller: &mut File, wait: Duration) -> Vec<u8> {
+        let timeout = PollTimeout::try_from(wait).expect("a short wait");
+        let ready = poll::poll(&mut [PollFd::new(controller.as_fd(), PollFlags::POLLIN)], timeout).expect("poll");
+        let mut back = vec![0u8; 4096];
+        if ready == 0 {
+            return Vec::new();
+        }
+        let n = controller.read(&mut back).expect("read");
+        back.truncate(n);
+        back
+    }
+
+    /// The kernel echoes what a cooked port receives back to where it came
+    /// from: the board, which takes its own log as console commands. The port
+    /// is raw the moment `open` returns, so nothing the board sends comes back.
+    #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: a real pseudo-terminal")]
+    fn nothing_the_board_sends_comes_back_to_it() {
+        let (mut controller, path) = pty();
+        {
+            // The trap this guards against, shown on the same pair first.
+            let cooked = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+            assert!(
+                termios::tcgetattr(&cooked).unwrap().local_flags.contains(LocalFlags::ECHO),
+                "a new port starts with echo on"
+            );
+            controller.write_all(b"WARN R\n").unwrap();
+            assert_eq!(returned(&mut controller, Duration::from_millis(100)), b"WARN R\r\n", "a cooked port echoes");
+        }
+        let source = SerialSource::open(&path, 1_000_000).expect("a pty opens");
+        let t = termios::tcgetattr(&source.port).unwrap();
+        let echo = LocalFlags::ECHO | LocalFlags::ICANON | LocalFlags::ECHOE | LocalFlags::ECHOK;
+        assert!(!t.local_flags.intersects(echo | LocalFlags::ECHOCTL | LocalFlags::ECHOKE), "{:?}", t.local_flags);
+        assert!(t.control_flags.contains(ControlFlags::CLOCAL), "{:?}", t.control_flags);
+        assert!(!t.control_flags.intersects(ControlFlags::HUPCL | ControlFlags::CRTSCTS), "{:?}", t.control_flags);
+        let cc = |i: SpecialCharacterIndices| t.control_chars[i as usize];
+        assert_eq!((cc(SpecialCharacterIndices::VMIN), cc(SpecialCharacterIndices::VTIME)), (0, VTIME_DECISECONDS));
+        controller.write_all(b"[00001.000 WARN ] SERVICE_DISCOVERY R\n").unwrap();
+        assert_eq!(returned(&mut controller, Duration::from_millis(100)), b"", "the board's log came back to it");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: a real pseudo-terminal")]
+    fn a_rate_termios_has_no_constant_for_is_refused_by_name() {
+        let (_controller, path) = pty();
+        let e = SerialSource::open(&path, 123_456).expect_err("no termios speed");
+        assert!(e.to_string().contains("123456"), "{e}");
+    }
 
     /// Opening a device that does not exist must fail with a message naming it,
     /// not panic and not hang. A mistyped MAC or an unplugged board is the
@@ -670,8 +743,8 @@ mod ontarget {
         assert_eq!(s.path(), t, "the source must name the port it holds");
     }
 
-    /// `stty` is shelled out to rather than set from Rust, so nothing on the
-    /// host proves it took effect. Ask the kernel back.
+    /// The settings as the kernel reports them on the real adapter, through
+    /// `stty`, which reads rather than sets them here.
     #[test]
     #[ignore = "needs the rig: a CoreS3 built with m5stack-core/serial-cmd, M5STACK_HIL_BOARD=<MAC>"]
     fn stty_really_configured_raw_mode_and_the_read_timeout() {

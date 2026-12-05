@@ -80,7 +80,7 @@ expect_used = "warn"
 # true: text -> numbers -> verdict, so its tests are instant and cannot rot when
 # an unrelated crate bumps a version. Each place there that would otherwise want
 # a dependency states the trade and its escape hatch instead: `serial` on
-# `stty`, `wait` on inotify/udev, `lock` on signal handling. The line is between
+# termios, `wait` on inotify/udev, `lock` on signal handling. The line is between
 # a commodity someone else maintains better (parsing) and this crate's actual
 # subject matter (owning a board and its evidence).
 clap = { version = "4.6.5", features = ["derive"] }
@@ -109,6 +109,10 @@ toml = "1.1.4"
 # file, checked against `/proc` — is not merely weaker but wrong across
 # containers, where the pid namespaces do not agree. See `lock`.
 libc = "0.2.180"
+# termios, to make a port raw in the call that follows its open: a process
+# started for `stty` left a new port's echo on long enough to type the board's
+# log back at it. `nix` wraps the calls safely, and its pty half tests them.
+nix = { version = "0.32.0", default-features = false, features = ["term"] }
 
 # Waiting for a USB device to come back after a reset is the one condition this
 # crate cannot observe with `std` — `conventions/testing.md` §1 says to make it
@@ -129,3 +133,7 @@ inotify = { version = "0.11.4", default-features = false }
 # So the probe is driven as a subprocess (see `board::Reset`) until the crate
 # carries the targets. Worth revisiting: in-process would let a JTAG reset
 # report typed errors instead of an exit code and a line of stderr.
+
+[dev-dependencies]
+# `poll`, to read back what a test's pseudo-terminal echoes without blocking.
+nix = { version = "0.32.0", default-features = false, features = ["term", "poll"] }
