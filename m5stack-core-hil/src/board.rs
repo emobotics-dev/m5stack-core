@@ -353,13 +353,7 @@ pub fn hard_reset(board: &Board) -> Result<(), String> {
 /// # Errors
 /// If the reset fails, or (on the espflash path) the board never comes back.
 pub fn reset_attached(board: &Board, l: &mut Listener<DrainedSource>) -> Result<Isolation, String> {
-    // Silence FIRST, then the barrier, then the reset. The order is the whole
-    // guarantee: a barrier drawn without silence still lets in-flight bytes
-    // from the old boot land behind it, and one drawn *after* the reset would
-    // discard the identity this reset exists to read.
-    let isolation = if l.quiesce(QUIET_FOR, QUIESCE_BUDGET) { Isolation::Clean } else { Isolation::Chatty };
-    l.discard_backlog();
-    l.begin_capture();
+    let isolation = barrier(l);
     match &board.reset {
         // The port is NOT released: that is the whole point.
         Reset::ProbeRs { .. } | Reset::OpenOcd { .. } => hard_reset(board),
@@ -375,6 +369,37 @@ pub fn reset_attached(board: &Board, l: &mut Listener<DrainedSource>) -> Result<
         Reset::Espflash => l.across_reset(|| reset_and_reopen(board)),
     }?;
     Ok(isolation)
+}
+
+/// [`reset_attached`] through the firmware's own console: `verb` is sent on the
+/// port already held, for the software reset a firmware performs, which no
+/// hardware route exercises. A software reset keeps the USB device, so the
+/// capture does not let go, as on [`Reset::ProbeRs`].
+///
+/// # Errors
+/// If the listener has no port, or the verb cannot be written.
+pub fn console_reset_attached(
+    board: &Board,
+    l: &mut Listener<DrainedSource>,
+    verb: &[u8],
+) -> Result<Isolation, String> {
+    let isolation = barrier(l);
+    let held = l
+        .source_mut()
+        .ok_or_else(|| format!("board {}: the listener has no port — an earlier reconnect failed", board.id))?;
+    held.send(verb).map_err(|e| format!("board {}: cannot send the reset verb {verb:?}: {e}", board.id))?;
+    Ok(isolation)
+}
+
+/// Silence FIRST, then the barrier, then the reset. The order is the whole
+/// guarantee: a barrier drawn without silence still lets in-flight bytes from
+/// the old boot land behind it, and one drawn *after* the reset would discard
+/// the identity this reset exists to read.
+fn barrier(l: &mut Listener<DrainedSource>) -> Isolation {
+    let isolation = if l.quiesce(QUIET_FOR, QUIESCE_BUDGET) { Isolation::Clean } else { Isolation::Chatty };
+    l.discard_backlog();
+    l.begin_capture();
+    isolation
 }
 
 /// Reset `board` and come back with an open port on the other side of it.
@@ -594,6 +619,32 @@ mod tests {
     use std::{collections::VecDeque, io};
 
     use super::*;
+
+    /// The reset verb goes out on the held port, behind a barrier: a wait
+    /// after it cannot match what the board printed before it.
+    #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: a real pseudo-terminal")]
+    fn a_console_reset_sends_its_verb_behind_the_barrier() {
+        use std::io::Write as _;
+
+        use crate::{
+            listen::Outcome,
+            serial::{
+                DrainedSource,
+                tests::{pty, returned},
+            },
+        };
+        let (mut controller, port) = pty();
+        let board = Board { id: "pty".into(), port: port.clone(), baud: 115_200, reset: Reset::SerialLines };
+        let mut l = Listener::new(DrainedSource::open(&port, board.baud).expect("a pty opens"));
+        controller.write_all(b"old boot\n").unwrap();
+        let isolation = console_reset_attached(&board, &mut l, b"R").expect("the verb is sent");
+        assert_eq!(isolation, Isolation::Clean, "one line, then silence");
+        assert_eq!(returned(&mut controller, Duration::from_millis(200)), b"R");
+        assert!(matches!(l.wait_for("old boot", Duration::from_millis(200)), Outcome::DeadlineExpired));
+        controller.write_all(b"new boot\n").unwrap();
+        assert!(matches!(l.wait_for("new boot", Duration::from_secs(2)), Outcome::Matched(_)));
+    }
 
     struct Scripted(VecDeque<Vec<u8>>);
 
