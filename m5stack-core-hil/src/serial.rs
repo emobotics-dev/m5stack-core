@@ -541,6 +541,7 @@ mod tests {
     /// from: the board, which takes its own log as console commands. The port
     /// is raw the moment `open` returns, so nothing the board sends comes back.
     #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: a real pseudo-terminal")]
     fn nothing_the_board_sends_comes_back_to_it() {
         let (mut controller, path) = pty();
         {
@@ -566,6 +567,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "needs the kernel: a real pseudo-terminal")]
     fn a_rate_termios_has_no_constant_for_is_refused_by_name() {
         let (_controller, path) = pty();
         let e = SerialSource::open(&path, 123_456).expect_err("no termios speed");
