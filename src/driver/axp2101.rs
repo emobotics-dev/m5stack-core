@@ -56,6 +56,12 @@ const TS_EXTERNAL_INPUT_BIT: u8 = 0x10;
 /// REG 0x64: the charger's constant-voltage target: 1 = 4.0 V .. 5 = 4.4 V, 0 reserved.
 const REG_CHARGE_VOLTAGE: u8 = 0x64;
 const CHARGE_VOLTAGE_4V2: u8 = 3;
+/// REG 0x90 bits 0-5: ALDO1-4 and BLDO1-2 on; bit 7 (DLDO1, the backlight) is the caller's.
+const ALDO_BLDO_EN_BITS: u8 = 0x3F;
+/// REG 0x92-0x95: ALDO1-4 voltage, (mV - 500) / 100.
+const REG_ALDO1_VOL: u8 = 0x92;
+/// M5Unified's ALDO1-4: 1.8 V (AW88298), 3.3 V (ES7210), 3.3 V (camera), 3.3 V (SD card).
+const ALDO_MV: [u16; 4] = [1800, 3300, 3300, 3300];
 const REG_PWRON_STATUS: u8 = 0x20;
 /// REG 0x21: what last switched it off (XPowersLib `getPowerOffSource`). Kept
 /// while the PMIC stays powered, by battery or VBUS, so a boot reads the cause
@@ -181,6 +187,9 @@ impl Axp2101Driver {
     ///   USB supply, and the PMIC latches the board off for it.
     /// - The charge target set to 4.2 V, the cell's. Its power-on value is not always
     ///   the datasheet's default: M5Stack read the reserved 0 on a unit.
+    /// - ALDO1-4 and BLDO1-2 on, ALDO1 at 1.8 V and ALDO2-4 at 3.3 V: the audio amplifier,
+    ///   the microphone ADC, the camera and the SD card are powered, as M5Unified powers
+    ///   them, so a device on the internal bus answers as it does under the vendor's code.
     /// - TS as an external input. On this board TS senses the 5 V bus, not a battery
     ///   thermistor; as a temperature input the charger can take the bus voltage for a
     ///   cold battery and stop charging, depending on the chip's EFUSE default.
@@ -194,6 +203,14 @@ impl Axp2101Driver {
         .await?;
         let charge = self.read_reg(REG_CHARGE_VOLTAGE).await?;
         self.set_reg(REG_CHARGE_VOLTAGE, charge, CHARGE_VOLTAGE_4V2)
+            .await?;
+        for (register, mv) in (REG_ALDO1_VOL..).zip(ALDO_MV) {
+            let code = u8::try_from(mv.saturating_sub(500) / 100).unwrap_or(u8::MAX);
+            let old = self.read_reg(register).await?;
+            self.set_reg(register, old, code).await?;
+        }
+        let ldos = self.read_reg(REG_LDO_EN).await?;
+        self.set_reg(REG_LDO_EN, ldos, ldos | ALDO_BLDO_EN_BITS)
             .await?;
         let ts = self.read_reg(REG_TS_PIN_CTRL).await?;
         self.set_reg(REG_TS_PIN_CTRL, ts, ts | TS_EXTERNAL_INPUT_BIT)
