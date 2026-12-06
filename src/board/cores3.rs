@@ -165,6 +165,12 @@ pub async fn power_display_reset(i2c: &'static SharedI2cBus) {
             }
         }
     }
+    if let Err(e) = Axp2101Driver::new(i2c, AXP2101_ADDR)
+        .configure_cores3_power_path()
+        .await
+    {
+        error!("AXP2101 power-path setup failed: {:?}", e);
+    }
     if let Err(e) = aw.lcd_rst_pulse().await {
         error!("AW9523B LCD RST failed: {:?}", e);
     }

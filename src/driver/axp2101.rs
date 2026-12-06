@@ -46,6 +46,22 @@ pub enum Axp2101Error {
 
 /// REG 0x20: what switched the PMIC on, one bit per source (XPowersLib
 /// `getPowerOnSource`).
+/// REG 0x23: DCDC over- and under-voltage power-off. Bit 5 switches the PMIC off when a
+/// DCDC exceeds 120 % of its setting, bits 0-4 when DCDC1-5 fall under 85 % (XPowersLib).
+const REG_DC_OVP_UVP: u8 = 0x23;
+const DC_UVP_POWER_OFF_BITS: u8 = 0x1F;
+/// REG 0x50: TS pin control; bit 4 makes TS an external input that leaves the charger alone.
+const REG_TS_PIN_CTRL: u8 = 0x50;
+const TS_EXTERNAL_INPUT_BIT: u8 = 0x10;
+/// REG 0x64: the charger's constant-voltage target: 1 = 4.0 V .. 5 = 4.4 V, 0 reserved.
+const REG_CHARGE_VOLTAGE: u8 = 0x64;
+const CHARGE_VOLTAGE_4V2: u8 = 3;
+/// REG 0x90 bits 0-5: ALDO1-4 and BLDO1-2 on; bit 7 (DLDO1, the backlight) is the caller's.
+const ALDO_BLDO_EN_BITS: u8 = 0x3F;
+/// REG 0x92-0x95: ALDO1-4 voltage, (mV - 500) / 100.
+const REG_ALDO1_VOL: u8 = 0x92;
+/// M5Unified's ALDO1-4: 1.8 V (AW88298), 3.3 V (ES7210), 3.3 V (camera), 3.3 V (SD card).
+const ALDO_MV: [u16; 4] = [1800, 3300, 3300, 3300];
 const REG_PWRON_STATUS: u8 = 0x20;
 /// REG 0x21: what last switched it off (XPowersLib `getPowerOffSource`). Kept
 /// while the PMIC stays powered, by battery or VBUS, so a boot reads the cause
@@ -161,6 +177,54 @@ impl Axp2101Driver {
         let on = self.read_reg(REG_PWRON_STATUS).await?;
         let off = self.read_reg(REG_PWROFF_STATUS).await?;
         Ok(PowerReasons { on, off })
+    }
+
+    /// The CoreS3's power path and charger as M5Unified sets them up
+    /// (`Power_Class::begin`, `board_M5StackCoreS3`), the board vendor's reference:
+    ///
+    /// - DCDC1-5 under-voltage power-off off, over-voltage power-off kept. Switching the
+    ///   M-Bus 5 V draws an inrush that pulls a DCDC under 85 % for an instant on a weak
+    ///   USB supply, and the PMIC latches the board off for it.
+    /// - The charge target set to 4.2 V, the cell's. Its power-on value is not always
+    ///   the datasheet's default: M5Stack read the reserved 0 on a unit.
+    /// - ALDO1-4 and BLDO1-2 on, ALDO1 at 1.8 V and ALDO2-4 at 3.3 V: the audio amplifier,
+    ///   the microphone ADC, the camera and the SD card are powered, as M5Unified powers
+    ///   them, so a device on the internal bus answers as it does under the vendor's code.
+    /// - TS as an external input. On this board TS senses the 5 V bus, not a battery
+    ///   thermistor; as a temperature input the charger can take the bus voltage for a
+    ///   cold battery and stop charging, depending on the chip's EFUSE default.
+    pub async fn configure_cores3_power_path(&mut self) -> Result<(), Axp2101Error> {
+        let protections = self.read_reg(REG_DC_OVP_UVP).await?;
+        self.set_reg(
+            REG_DC_OVP_UVP,
+            protections,
+            protections & !DC_UVP_POWER_OFF_BITS,
+        )
+        .await?;
+        let charge = self.read_reg(REG_CHARGE_VOLTAGE).await?;
+        self.set_reg(REG_CHARGE_VOLTAGE, charge, CHARGE_VOLTAGE_4V2)
+            .await?;
+        for (register, mv) in (REG_ALDO1_VOL..).zip(ALDO_MV) {
+            let code = u8::try_from(mv.saturating_sub(500) / 100).unwrap_or(u8::MAX);
+            let old = self.read_reg(register).await?;
+            self.set_reg(register, old, code).await?;
+        }
+        let ldos = self.read_reg(REG_LDO_EN).await?;
+        self.set_reg(REG_LDO_EN, ldos, ldos | ALDO_BLDO_EN_BITS)
+            .await?;
+        let ts = self.read_reg(REG_TS_PIN_CTRL).await?;
+        self.set_reg(REG_TS_PIN_CTRL, ts, ts | TS_EXTERNAL_INPUT_BIT)
+            .await
+    }
+
+    /// Write `new` to `reg`, which read `old`, and say so when it changes anything: the
+    /// value a power-on left there is what a later fault report has to be read against.
+    async fn set_reg(&mut self, reg: u8, old: u8, new: u8) -> Result<(), Axp2101Error> {
+        if old != new {
+            warn!("AXP2101 reg 0x{:02x}: 0x{:02x} -> 0x{:02x}", reg, old, new);
+            self.write_reg(reg, new).await?;
+        }
+        Ok(())
     }
 
     /// Returns true if VBUS (USB power) is present.
