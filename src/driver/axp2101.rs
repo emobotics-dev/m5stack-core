@@ -186,13 +186,28 @@ impl Axp2101Driver {
     ///   cold battery and stop charging, depending on the chip's EFUSE default.
     pub async fn configure_cores3_power_path(&mut self) -> Result<(), Axp2101Error> {
         let protections = self.read_reg(REG_DC_OVP_UVP).await?;
-        self.write_reg(REG_DC_OVP_UVP, protections & !DC_UVP_POWER_OFF_BITS)
-            .await?;
-        self.write_reg(REG_CHARGE_VOLTAGE, CHARGE_VOLTAGE_4V2)
+        self.set_reg(
+            REG_DC_OVP_UVP,
+            protections,
+            protections & !DC_UVP_POWER_OFF_BITS,
+        )
+        .await?;
+        let charge = self.read_reg(REG_CHARGE_VOLTAGE).await?;
+        self.set_reg(REG_CHARGE_VOLTAGE, charge, CHARGE_VOLTAGE_4V2)
             .await?;
         let ts = self.read_reg(REG_TS_PIN_CTRL).await?;
-        self.write_reg(REG_TS_PIN_CTRL, ts | TS_EXTERNAL_INPUT_BIT)
+        self.set_reg(REG_TS_PIN_CTRL, ts, ts | TS_EXTERNAL_INPUT_BIT)
             .await
+    }
+
+    /// Write `new` to `reg`, which read `old`, and say so when it changes anything: the
+    /// value a power-on left there is what a later fault report has to be read against.
+    async fn set_reg(&mut self, reg: u8, old: u8, new: u8) -> Result<(), Axp2101Error> {
+        if old != new {
+            warn!("AXP2101 reg 0x{:02x}: 0x{:02x} -> 0x{:02x}", reg, old, new);
+            self.write_reg(reg, new).await?;
+        }
+        Ok(())
     }
 
     /// Returns true if VBUS (USB power) is present.
