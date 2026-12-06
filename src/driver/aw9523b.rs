@@ -74,6 +74,12 @@ pub const P0_AW_RST: u8 = 0x04; // P0_2
 pub const P1_CAM_RST: u8 = 0x01; // P1_0 (output)
 pub const P1_LCD_RST: u8 = 0x02; // P1_1 (output)
 pub const P1_BOOST_EN: u8 = 0x80; // P1_7 — active-HIGH: SY7088 5V boost converter
+
+/// BUS_OUT precharge (`precharge_bus_out`), M5Unified's figures: eight pulses, each on
+/// one register write plus `step` x 16 us longer than the last, 1 ms apart.
+const PRECHARGE_PULSES: u64 = 8;
+const PRECHARGE_STEP_US: u64 = 16;
+const PRECHARGE_GAP_US: u64 = 1000;
 #[allow(dead_code)]
 pub const P1_TOUCH_INT: u8 = 0x04; // P1_2 (input)
 #[allow(dead_code)]
@@ -200,7 +206,8 @@ impl Aw9523bDriver {
     /// bottom's RGB LEDs on CoreS3 (their supply is the M-Bus 5 V rail, pin 28).
     ///
     /// Asserts both `BOOST_EN` (P1_7, the SY7088 boost) and `BUS_OUT_EN` (P0_1,
-    /// the load switch) **HIGH** — matching M5Unified's `setExtOutput(true)`.
+    /// the load switch) **HIGH**, the load switch after a precharge of BUS_OUT —
+    /// matching M5Unified's `setExtOutput(true)`.
     ///
     /// **CALLER GUARD:** M5Unified only enables this when a battery is present or
     /// USB is absent — enabling the bus output with **no battery while on USB**
@@ -212,13 +219,35 @@ impl Aw9523bDriver {
         self.set_bits(REG_LEDMODE_P1, P1_BOOST_EN).await?; // GPIO push-pull mode
         self.set_bits(REG_OUTPUT_P1, P1_BOOST_EN).await?; // latch HIGH first
         self.clear_bits(REG_CONFIG_P1, P1_BOOST_EN).await?; // then P1_7 = output
-        // Bus-output load switch (P0_1) high. Port 0 is OPEN-DRAIN by default and
+        // Bus-output load switch (P0_1). Port 0 is OPEN-DRAIN by default and
         // cannot drive high — put it in push-pull mode (GCR bit4) first, or P0_1
-        // latches high but floats and BUS_OUT_EN never asserts.
+        // latches high but floats and BUS_OUT_EN never asserts. It becomes an
+        // output still LOW: the precharge below decides when BUS_OUT connects.
         self.set_bits(REG_GCR, GCR_P0_PUSH_PULL).await?;
         self.set_bits(REG_LEDMODE_P0, P0_BUS_OUT_EN).await?;
-        self.set_bits(REG_OUTPUT_P0, P0_BUS_OUT_EN).await?;
+        self.clear_bits(REG_OUTPUT_P0, P0_BUS_OUT_EN).await?;
         self.clear_bits(REG_CONFIG_P0, P0_BUS_OUT_EN).await?;
+        self.precharge_bus_out().await?;
+        self.set_bits(REG_OUTPUT_P0, P0_BUS_OUT_EN).await
+    }
+
+    /// Bring BUS_OUT up in short pulses of growing on-time before the load switch
+    /// closes for good, as M5Unified does (`_core_s3_bus_precharge`): connecting the
+    /// empty BUS_OUT at once draws an inrush that, on a weak USB supply, pulls the
+    /// AXP2101's DCDC under its threshold, and the PMIC switches the board off.
+    /// BUS_OUT discharges between pulses, so fixed pulses do not add up; past about
+    /// 1.7 V it is held from VBUS, and the final close is a small step.
+    async fn precharge_bus_out(&mut self) -> Result<(), Aw9523bError> {
+        let off = self.read_reg(REG_OUTPUT_P0).await? & !P0_BUS_OUT_EN;
+        for step in 0..PRECHARGE_PULSES {
+            self.write_reg(REG_OUTPUT_P0, off | P0_BUS_OUT_EN).await?;
+            Timer::after(Duration::from_micros(
+                PRECHARGE_STEP_US.saturating_mul(step),
+            ))
+            .await;
+            self.write_reg(REG_OUTPUT_P0, off).await?;
+            Timer::after(Duration::from_micros(PRECHARGE_GAP_US)).await;
+        }
         Ok(())
     }
 
