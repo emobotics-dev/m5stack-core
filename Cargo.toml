@@ -262,8 +262,8 @@ esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "385
 # oxivgl at oxivgl#42's merge: LVGL's C toolchain is the image's (`ESP_TOOLCHAIN`), and
 # 0.9.2's build script cannot build without a GCC libc sysroot, which esp-ci does not carry.
 # Moves to the crates.io release that follows it.
-oxivgl       = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "d8889d6" }
-oxivgl-sys   = { git = "http://forgejo:3000/emobotics/oxivgl.git", rev = "d8889d6" }
+oxivgl       = { git = "https://github.com/emobotics-dev/oxivgl.git", rev = "d8889d6" }
+oxivgl-sys   = { git = "https://github.com/emobotics-dev/oxivgl.git", rev = "d8889d6" }
 # oxivgl's `rtos-sem` asks for the crates.io release; the examples use the fork.
 # Without this they resolve to two crates and the semaphore handle oxivgl returns
 # is a different type from the one esp-rtos registers.
