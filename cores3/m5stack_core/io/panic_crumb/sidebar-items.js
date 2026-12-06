@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["WORDS"],"fn":["clear","decode","encode"],"struct":["Crumb"]};

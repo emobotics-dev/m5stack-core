@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["NESTED_MARK"],"enum":["RecordError"],"fn":["drain_task","enable_async","init","install","nested_lines","on_panic","send_line","send_record","set_tap","setup","take_panic_breadcrumb"],"mod":["markers"],"struct":["Config","Console","SerialResources"],"type":["ConsoleRx","ConsoleTx","ConsoleTxAsync"]};
