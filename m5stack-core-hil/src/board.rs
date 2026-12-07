@@ -46,6 +46,10 @@ pub const QUIESCE_BUDGET: Duration = Duration::from_secs(3);
 /// `no_std` and Xtensa-only.
 pub const DROP_MARKER: &str = "[CONSOLE-DROP";
 
+/// What `m5stack-core`'s console appends to a line longer than its line
+/// buffer, cut to fit. Duplicated from `m5stack_core::io::console_line`.
+pub const TRUNC_MARKER: &str = "[CONSOLE-TRUNC]";
+
 /// How long `EN` is held low by [`reset_lines_sequence`].
 ///
 /// `esptool`'s own hard reset holds it for 100 ms, and this matches it rather
@@ -555,15 +559,35 @@ pub fn hole_result(what: &str, marker: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// The same fact as a hard error, for callers that only ever *verify*.
+/// A line of this capture the console cut because it outgrew the line buffer,
+/// marker included. Unlike a [`console_hole`], a reset does not help: the same
+/// line is cut every time, so this is no reason to read again.
+#[must_use]
+pub fn cut_line<S: Source>(l: &Listener<S>) -> Option<String> {
+    String::from_utf8_lossy(l.fresh_bytes())
+        .lines()
+        .find(|line| line.contains(TRUNC_MARKER))
+        .map(|line| line.trim().to_string())
+}
+
+/// The same fact as a hard error, for callers that only ever *verify*: a ring
+/// overrun, or a line the console cut, whose missing tail a parse cannot tell
+/// from a field that was never printed.
 ///
 /// A flash guard deliberately does **not** use this: a capture it cannot trust
 /// is a reason to write the image, not a reason to stop.
 ///
 /// # Errors
-/// If the capture has a hole, with the marker quoted.
+/// If the capture has a hole or a cut line, with the marker quoted.
 pub fn no_holes<S: Source>(l: &Listener<S>, what: &str) -> Result<(), String> {
-    hole_result(what, console_hole(l).as_deref())
+    hole_result(what, console_hole(l).as_deref())?;
+    match cut_line(l) {
+        None => Ok(()),
+        Some(line) => Err(format!(
+            "{what}: the board printed a line longer than its console line buffer, and it was cut — {line}\n\
+             A report on that line may have lost fields. Nothing may be concluded from this capture."
+        )),
+    }
 }
 
 /// Read the identity, retrying through a console hole rather than failing on
@@ -762,6 +786,17 @@ mod tests {
         assert!(e.contains("overran"), "{e}");
         assert!(e.contains("512B"), "must quote the marker so the size is visible: {e}");
         assert!(e.contains("OLDEST"), "must say which end was lost: {e}");
+    }
+
+    #[test]
+    fn a_cut_line_refuses_to_support_a_conclusion() {
+        let cut = format!("report: a=1 b {TRUNC_MARKER}\n");
+        let mut l = Listener::new(Scripted::new(&[&boot(ID_LINE), &cut]));
+        let _ = read_identity(&mut l, Some(BANNER), SHORT);
+        let _ = l.wait_for_line("report:", SHORT);
+        let e = no_holes(&l, "board X").expect_err("a cut line must veto");
+        assert!(e.contains("cut"), "{e}");
+        assert!(e.contains("report: a=1 b"), "must quote the line: {e}");
     }
 
     #[test]
