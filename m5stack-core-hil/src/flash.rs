@@ -162,9 +162,30 @@ pub struct FlashConfig {
     pub baud: Option<u32>,
     /// `--partition-table`. `None` uses espflash's built-in layout.
     pub partition_table: Option<PathBuf>,
-    /// Write over JTAG ([`crate::openocd`]) through the probe with this USB
-    /// serial, instead of over the ROM's serial link with espflash.
-    pub jtag: Option<String>,
+    /// How the image reaches the board.
+    pub writer: Writer,
+}
+
+/// How an image reaches the board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Writer {
+    /// Over JTAG with probe-rs, the Rust tooling for these chips, through the
+    /// probe it names. It needs no serial port, so the capture stays attached.
+    ProbeRs { probe: String },
+    /// Over the ROM's serial link with espflash, which needs the port to itself.
+    /// Only for a board without a probe; on a board with one, **recovery only**.
+    Espflash,
+    /// **Recovery only**, for a bricked board: over JTAG through OpenOCD
+    /// ([`crate::openocd`]), the probe named by its USB serial. Never a default.
+    OpenOcd { serial: String },
+}
+
+impl Writer {
+    /// Whether the capture must let go of the console for the write.
+    #[must_use]
+    pub fn needs_port(&self) -> bool {
+        matches!(self, Self::Espflash)
+    }
 }
 
 /// The rate every board here is written at unless `hil.toml` says otherwise.
@@ -175,16 +196,24 @@ pub struct FlashConfig {
 pub const DEFAULT_WRITE_BAUD: u32 = 921_600;
 
 impl FlashConfig {
-    /// The CoreS3 defaults this repo builds with.
+    /// The CoreS3 whose USB-Serial-JTAG serial is `mac`, written over its probe
+    /// with probe-rs. A MAC is required: without a named probe there is no
+    /// routine writer for a CoreS3.
     #[must_use]
-    pub fn cores3() -> Self {
+    pub fn cores3(mac: &str) -> Self {
+        Self { writer: Writer::ProbeRs { probe: crate::board::esp_jtag_probe(mac) }, ..Self::esp32s3() }
+    }
+
+    /// The ESP32-S3 settings this repo builds with, for a board whose probe is
+    /// not known: espflash is then the only writer.
+    fn esp32s3() -> Self {
         Self {
             chip: "esp32s3".into(),
             flash_size: None,
             flash_freq: Some("80mhz".into()),
             baud: Some(DEFAULT_WRITE_BAUD),
             partition_table: None,
-            jtag: None,
+            writer: Writer::Espflash,
         }
     }
 
@@ -204,7 +233,7 @@ impl FlashConfig {
             flash_freq: Some("80mhz".into()),
             baud: Some(DEFAULT_WRITE_BAUD),
             partition_table: None,
-            jtag: None,
+            writer: Writer::Espflash,
         }
     }
 
@@ -215,8 +244,8 @@ impl FlashConfig {
     pub fn for_chip(chip: &str) -> Self {
         match chip {
             "esp32" => Self::fire27(),
-            "esp32s3" => Self::cores3(),
-            other => Self { chip: other.to_string(), ..Self::cores3() },
+            "esp32s3" => Self::esp32s3(),
+            other => Self { chip: other.to_string(), ..Self::esp32s3() },
         }
     }
 }
@@ -269,17 +298,37 @@ pub fn identity_of_elf(elf: &Path, hash_prefix_len: usize) -> Result<ExpectedIma
     })
 }
 
-/// Write `elf` to the board.
+/// Write `elf` to the board with `cfg`'s writer.
 ///
-/// The caller must not hold the port — espflash needs it exclusively.
-/// [`Listener::across_reset`] is what guarantees that.
+/// For [`Writer::Espflash`] the caller must not hold the port: espflash needs it
+/// exclusively, and [`Listener::across_reset`] guarantees that.
 ///
 /// # Errors
-/// If espflash cannot be run, or reports failure.
+/// If the writer cannot be run, or reports failure.
 pub fn flash_image(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), String> {
-    if let Some(serial) = &cfg.jtag {
-        return crate::openocd::write(cfg, serial, elf);
+    match &cfg.writer {
+        Writer::ProbeRs { probe } => write_probe_rs(cfg, probe, elf),
+        Writer::Espflash => write_espflash(cfg, port, elf),
+        Writer::OpenOcd { serial } => crate::openocd::write(cfg, serial, elf),
     }
+}
+
+/// probe-rs builds the ESP-IDF image itself (`--binary-format idf`), so no
+/// other tool touches it. It reads the flash size from the part.
+fn write_probe_rs(cfg: &FlashConfig, probe: &str, elf: &Path) -> Result<(), String> {
+    crate::board::check_probe_rs()?;
+    let mut cmd = Command::new("probe-rs");
+    cmd.args(["download", "--chip", &cfg.chip, "--probe", probe, "--non-interactive", "--binary-format", "idf"]);
+    if let Some(t) = &cfg.partition_table {
+        cmd.arg("--idf-partition-table").arg(t);
+    }
+    if let Some(f) = &cfg.flash_freq {
+        cmd.args(["--idf-flash-freq", f]);
+    }
+    tool_result("probe-rs", cmd.arg(elf), elf, probe)
+}
+
+fn write_espflash(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), String> {
     let mut cmd = Command::new("espflash");
     cmd.args(["flash", "--chip", &cfg.chip, "--port", port, "--non-interactive"]);
     if let Some(t) = &cfg.partition_table {
@@ -294,13 +343,17 @@ pub fn flash_image(cfg: &FlashConfig, port: &str, elf: &Path) -> Result<(), Stri
     if let Some(b) = cfg.baud {
         cmd.args(["--baud", &b.to_string()]);
     }
-    let out = cmd.arg(elf).output().map_err(|e| format!("cannot run espflash: {e}"))?;
+    tool_result("espflash", cmd.arg(elf), elf, port)
+}
+
+fn tool_result(tool: &str, cmd: &mut Command, elf: &Path, target: &str) -> Result<(), String> {
+    let out = cmd.output().map_err(|e| format!("cannot run {tool}: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr);
     Err(format!(
-        "espflash could not write {} to {port}: {}",
+        "{tool} could not write {} to {target}: {}",
         elf.display(),
         err.lines().rev().take(5).collect::<Vec<_>>().join(" | ")
     ))
@@ -563,8 +616,8 @@ mod tests {
     fn the_cores3_default_pins_the_flash_frequency() {
         // espflash defaults to 40 MHz; code runs from flash by XIP, so a
         // measurement must not depend on which tool wrote the image.
-        assert_eq!(FlashConfig::cores3().flash_freq.as_deref(), Some("80mhz"));
-        assert_eq!(FlashConfig::cores3().chip, "esp32s3");
+        assert_eq!(FlashConfig::cores3("m").flash_freq.as_deref(), Some("80mhz"));
+        assert_eq!(FlashConfig::cores3("m").chip, "esp32s3");
     }
 
     #[test]
@@ -572,7 +625,7 @@ mod tests {
         // A write left at espflash's default is minutes, and it is paid on
         // every iteration of a debug cycle. Both board defaults must raise it,
         // not just the one whose rig happened to be measured.
-        for cfg in [FlashConfig::cores3(), FlashConfig::fire27(), FlashConfig::for_chip("esp32s31")] {
+        for cfg in [FlashConfig::cores3("m"), FlashConfig::fire27(), FlashConfig::for_chip("esp32s31")] {
             let baud = cfg.baud.expect("a default must pin the write rate");
             assert!(baud > 115_200, "{} writes at espflash's default {baud}", cfg.chip);
         }

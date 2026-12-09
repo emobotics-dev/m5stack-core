@@ -73,6 +73,12 @@ pub const LINE_SETTLE: Duration = Duration::from_millis(20);
 /// probe's serial number: `303a:1001:<MAC>`.
 const ESP_JTAG_VID_PID: &str = "303a:1001";
 
+/// probe-rs's `--probe` for the CoreS3 whose USB-Serial-JTAG serial is `mac`.
+#[must_use]
+pub fn esp_jtag_probe(mac: &str) -> String {
+    format!("{ESP_JTAG_VID_PID}:{mac}")
+}
+
 /// The oldest `probe-rs` whose CLI contract this relies on (`reset --chip
 /// --non-interactive --probe`). A subprocess cannot be pinned in `Cargo.toml`.
 ///
@@ -93,7 +99,7 @@ fn parse_probe_rs_version(banner: &str) -> Option<(u32, u32)> {
 /// # Errors
 /// If `probe-rs` cannot be run, its version cannot be read, or it is older than
 /// [`PROBE_RS_MIN`].
-fn check_probe_rs() -> Result<(), String> {
+pub(crate) fn check_probe_rs() -> Result<(), String> {
     static CHECKED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     CHECKED
         .get_or_init(|| {
@@ -163,10 +169,9 @@ pub enum Reset {
     /// lines driven from a subprocess instead of in-process, which is also why
     /// this one alone inherits the attach-after-reset race.
     Espflash,
-    /// Over JTAG, through Espressif's OpenOCD ([`crate::openocd`]), the probe
-    /// named by its USB serial. Needs neither the firmware nor the ROM's serial
-    /// link, so it resets a board whose image turned off the USB reset. Like
-    /// [`Reset::ProbeRs`], a core reset that keeps the console attached.
+    /// **Recovery only**, for a bricked board: over JTAG through Espressif's
+    /// OpenOCD ([`crate::openocd`]), the probe named by its USB serial. Never a
+    /// default; [`Reset::ProbeRs`] is the reset for every board with a probe.
     OpenOcd { serial: String },
 }
 
@@ -202,7 +207,7 @@ impl Board {
                 // The USB-Serial-JTAG's probe serial is the MAC, and Espressif's
                 // VID:PID is fixed — so the probe can be named exactly without
                 // asking the config for something it already knows.
-                probe: Some(format!("{ESP_JTAG_VID_PID}:{mac}")),
+                probe: Some(esp_jtag_probe(mac)),
             },
         }
     }
@@ -1044,7 +1049,7 @@ pub(crate) mod ontarget {
     ///
     /// A MAC names a CoreS3, whose chip is known. Anything else is addressed by
     /// path and could be any ESP32, so the chip must be stated —
-    /// `FlashConfig::cores3()` on a Fire27 makes `espflash` refuse with "Chip
+    /// `FlashConfig::cores3(mac)` on a Fire27 makes `espflash` refuse with "Chip
     /// provided with `-c/--chip` (esp32s3) does not match the detected chip
     /// (esp32)", and only when a write is finally needed. It refuses rather
     /// than mis-writing, so the cost is a late failure, not a bricked board.
@@ -1057,7 +1062,7 @@ pub(crate) mod ontarget {
             "M5STACK_HIL_CHIP is unset and this board is addressed by path, so its chip cannot be \
              inferred — set it (e.g. esp32 for a Fire27)"
         );
-        FlashConfig::cores3()
+        FlashConfig::cores3(&required("M5STACK_HIL_BOARD"))
     }
 
     /// The application banner, if the caller named one. Optional on purpose:

@@ -41,11 +41,20 @@ mac = "1C:DB:D4:BA:83:38"
 #   serial-lines  pulse the tty's RTS line from the harness itself, WITHOUT
 #                 letting go of the port. The default for a `port` board.
 #   espflash      the same pulse, from a subprocess that needs the port to
-#                 itself — so the harness must release it across the reset and
-#                 re-open into a boot already under way, losing the identity
-#                 line the reset exists to read. The fallback, not the default.
+#                 itself, so the harness must release it across the reset.
+#                 On a board with a probe: recovery of a bricked board only.
+#   openocd       over JTAG through OpenOCD. Recovery of a bricked board only.
+#
+# On a `mac` board, espflash and openocd (here and for `flash` below) are
+# refused unless the run passes `--recover`.
 #
 # reset = "probe-rs"
+
+# How an image is written. A `mac` board defaults to "probe-rs", which builds
+# the image itself and keeps the console attached through the write; a `port`
+# board has only "espflash". "espflash" and "openocd" on a `mac` board are for
+# recovering a bricked board only, with `--recover`.
+# flash = "probe-rs"
 
 # Optional flash settings; these are the CoreS3 defaults.
 # chip       = "esp32s3"

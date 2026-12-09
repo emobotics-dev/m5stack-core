@@ -175,10 +175,11 @@ Both boards are covered, and on both the harness **attaches before resetting**
 and never lets go of the port — that is what catches the identity line at
 ~0.3 s. Only *how* the reset is delivered differs:
 
-- **CoreS3**: reset over **JTAG** (`probe-rs`, with the probe named explicitly
-  so a multi-board rig cannot reset the wrong one), flash via `espflash`,
-  console on its USB-Serial-JTAG. A JTAG reset does not re-enumerate the USB
-  device, so the descriptor survives it.
+- **CoreS3**: written and reset over **JTAG** with `probe-rs`, the probe named
+  explicitly so a multi-board rig cannot hit the wrong one. The console is on
+  its USB-Serial-JTAG. JTAG needs no serial port, so the capture stays attached
+  through the write as well as the reset, and a JTAG reset does not re-enumerate
+  the USB device.
 - **Fire27**: no probe, so the harness pulses **RTS** itself on the port it
   holds (`reset = "serial-lines"`, the default for a `port` board). Its
   USB-serial bridge is a separate chip from the ESP32 and does not reset with
@@ -193,9 +194,13 @@ and never lets go of the port — that is what catches the identity line at
 - The Fire27's `by-id` path is **stated, never derived**: this bench's is a
   1a86 (CH-series), other boards are CP2104, and only the serial distinguishes
   it from the forbidden Core2 on the same bench.
-- Handing the reset to `espflash` is the one route that must release the port
-  and re-open into a boot already under way. It stays available as a fallback
-  (`reset = "espflash"`) and is not a default anywhere.
+- **espflash and OpenOCD are forbidden for programming and starting a board
+  that has a probe.** Their one use is recovering a bricked board, and the
+  harness refuses them on such a board unless the run passes `--recover`. They
+  came back once already as a "fallback", after silent boards were blamed on the
+  flash tool. A silent board is not evidence against probe-rs.
+- espflash is the only writer for a board without a probe (Fire27, Korvo-1).
+  It must release the port and re-open into a boot already under way.
 - Serial devices are per-board; use `/dev/serial/by-id/*`. Some bench serials are
   off-limits — check before flashing.
 - **Display verification: the panel is already on video — look before you
