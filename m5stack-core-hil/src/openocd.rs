@@ -13,11 +13,7 @@ use std::{
     process::Command,
 };
 
-use crate::flash::FlashConfig;
-
-/// `RTC_CNTL_OPTION1`: bit 0 makes the next reset land in the ROM downloader.
-/// Cleared before every reset here, so a board left in the ROM boots its app.
-const RTC_CNTL_OPTION1: u32 = 0x6000_812C;
+use crate::{board::RTC_CNTL_OPTION1, flash::FlashConfig};
 
 /// The chip the commands here are written for: [`RTC_CNTL_OPTION1`] and the
 /// `board/esp32s3-builtin.cfg` target are the S3's.

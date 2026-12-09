@@ -73,6 +73,95 @@ pub const LINE_SETTLE: Duration = Duration::from_millis(20);
 /// probe's serial number: `303a:1001:<MAC>`.
 const ESP_JTAG_VID_PID: &str = "303a:1001";
 
+/// The ESP32-S3's `RTC_CNTL_OPTION1`: bit 0 makes the next reset land in the ROM
+/// downloader. Every JTAG reset writes it first, or a board parked once stays
+/// in the ROM, silent, looking like an image that does not boot.
+pub(crate) const RTC_CNTL_OPTION1: u32 = 0x6000_812C;
+
+/// Where a probe-rs reset leaves the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lands {
+    /// The application.
+    Firmware,
+    /// The ROM downloader, answering nothing: a board parked off the network.
+    RomLoader,
+}
+
+/// The probe-rs invocations for a reset that lands where `lands` says: on an
+/// ESP32-S3 the force-download latch is written first, then the core is reset.
+///
+/// # Errors
+/// Parking on a chip whose latch this crate does not know.
+pub fn probe_rs_reset_plan(chip: &str, probe: Option<&str>, lands: Lands) -> Result<Vec<Vec<String>>, String> {
+    let target = |command: &str| {
+        let mut a: Vec<String> = vec![command.into(), "--chip".into(), chip.into(), "--non-interactive".into()];
+        // Without it, a rig with two probes gets a picker or a guess, and the
+        // wrong board is reset.
+        if let Some(p) = probe {
+            a.extend(["--probe".into(), p.into()]);
+        }
+        a
+    };
+    let mut plan = Vec::new();
+    if chip == "esp32s3" {
+        let latch = if lands == Lands::RomLoader { "1" } else { "0" };
+        let mut write = target("write");
+        write.extend(["b32".into(), format!("{RTC_CNTL_OPTION1:#x}"), latch.into()]);
+        plan.push(write);
+    } else if lands == Lands::RomLoader {
+        return Err(format!("parking over probe-rs is written for the esp32s3, not the {chip}"));
+    }
+    plan.push(target("reset"));
+    Ok(plan)
+}
+
+/// Run a probe-rs reset plan.
+fn run_probe_rs(id: &str, plan: &[Vec<String>]) -> Result<(), String> {
+    check_probe_rs()?;
+    for args in plan {
+        let out = std::process::Command::new("probe-rs")
+            .args(args)
+            .output()
+            .map_err(|e| format!("cannot run probe-rs: {e} — is it installed?"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "probe-rs {} failed on board {id}: {}",
+                args[0],
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Park `board` in its ROM downloader, or bring it back to its firmware.
+///
+/// A board with a probe is parked over JTAG; one without has only espflash.
+///
+/// # Errors
+/// If the route cannot reach the board, or reports failure.
+pub fn park(board: &Board, lands: Lands) -> Result<(), String> {
+    if let Reset::ProbeRs { chip, probe } = &board.reset {
+        return run_probe_rs(&board.id, &probe_rs_reset_plan(chip, probe.as_deref(), lands)?);
+    }
+    let mut cmd = std::process::Command::new("espflash");
+    if lands == Lands::RomLoader {
+        cmd.args(["board-info", "--before", "default-reset", "--after", "no-reset"]);
+    } else {
+        cmd.arg("reset");
+    }
+    let out = cmd.args(["--port", &board.port, "--non-interactive"]).output().map_err(|e| format!("espflash: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}: espflash could not park or release it: {}",
+            board.port,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
 /// probe-rs's `--probe` for the CoreS3 whose USB-Serial-JTAG serial is `mac`.
 #[must_use]
 pub fn esp_jtag_probe(mac: &str) -> String {
@@ -297,15 +386,7 @@ pub fn hard_reset(board: &Board) -> Result<(), String> {
             return reset_lines_sequence(&lines, &board.id);
         }
         Reset::ProbeRs { chip, probe } => {
-            check_probe_rs()?;
-            let mut a: Vec<String> = vec!["reset".into(), "--chip".into(), chip.clone(), "--non-interactive".into()];
-            // Without this, a rig with two probes gets an interactive picker or
-            // an arbitrary choice — either of which can reset the wrong board.
-            if let Some(p) = probe {
-                a.push("--probe".into());
-                a.push(p.clone());
-            }
-            ("probe-rs", a)
+            return run_probe_rs(&board.id, &probe_rs_reset_plan(chip, probe.as_deref(), Lands::Firmware)?);
         }
         Reset::OpenOcd { serial } => return crate::openocd::reset(serial),
         Reset::Espflash => (
@@ -968,6 +1049,38 @@ mod tests {
         assert!(b.port.contains("1C:DB:D4:BA:83:38"));
         assert!(!b.port.contains("ttyACM"), "a tty index renumbers on replug: {}", b.port);
         assert_eq!(b.id, "1C:DB:D4:BA:83:38", "the lock key must be the stable identity");
+    }
+
+    /// A reset that left the force-download latch set would land the board in
+    /// the ROM, silent, looking like an image that does not boot.
+    #[test]
+    fn every_probe_rs_reset_of_an_s3_clears_the_latch_first() {
+        let plan = probe_rs_reset_plan("esp32s3", Some("303a:1001:AA"), Lands::Firmware).expect("plan");
+        assert_eq!(plan.len(), 2, "{plan:?}");
+        assert_eq!(plan[0][0], "write");
+        assert_eq!(plan[0][plan[0].len() - 3..], ["b32", "0x6000812c", "0"]);
+        assert_eq!(plan[1][0], "reset");
+        for call in &plan {
+            assert!(call.windows(2).any(|w| w == ["--probe", "303a:1001:AA"]), "names the probe: {call:?}");
+        }
+    }
+
+    /// Parking sets the latch, so the reset after it lands in the ROM.
+    #[test]
+    fn parking_an_s3_sets_the_latch() {
+        let plan = probe_rs_reset_plan("esp32s3", None, Lands::RomLoader).expect("plan");
+        assert_eq!(plan[0][plan[0].len() - 1], "1");
+        assert_eq!(plan[1][0], "reset");
+    }
+
+    /// Another chip's latch is not known: its reset writes nothing, and it
+    /// cannot be parked this way.
+    #[test]
+    fn a_chip_with_an_unknown_latch_resets_without_a_write_and_cannot_be_parked() {
+        let plan = probe_rs_reset_plan("esp32c6", None, Lands::Firmware).expect("plan");
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0][0], "reset");
+        assert!(probe_rs_reset_plan("esp32c6", None, Lands::RomLoader).is_err());
     }
 }
 
