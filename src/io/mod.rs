@@ -40,6 +40,9 @@ pub mod buttons;
 pub mod console;
 /// Hardware-free: builds and is tested on the host too.
 pub mod console_line;
+/// Hardware-free, so it is tested on the host; its only user is `console`.
+#[cfg(any(target_os = "none", test))]
+pub mod console_flush;
 /// Hardware-free, so it is tested on the host; its only user is `console`, so
 /// a non-test host build has nothing to compile it for.
 #[cfg(any(target_os = "none", test))]
