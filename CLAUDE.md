@@ -6,7 +6,8 @@ This file captures the non-obvious constraints; see `README.md` for the API tour
 ## The publish gate (most important invariant)
 
 > **Publishing is BLOCKED on the esp-hal 1.2 stack, upstream, and no change
-> here can unblock it.** `esp-radio` is a non-optional dependency, and **no
+> here can unblock it.** `esp-radio` is a dependency (optional since the radio features enable it, which
+> does not change this), and **no
 > published esp-radio accepts esp-hal 1.2**: the newest, `1.0.0-beta.0`,
 > still names the 1.1 series. So `cargo package` cannot resolve the stock graph,
 > and part 1 of the gate fails by construction.
