@@ -38,6 +38,9 @@ pub const fn input_caps() -> InputCaps {
 pub mod buttons;
 #[cfg(target_os = "none")]
 pub mod console;
+/// Hardware-free, so it is tested on the host; its only user is `console`.
+#[cfg(any(target_os = "none", test))]
+pub mod console_flush;
 /// Hardware-free: builds and is tested on the host too.
 pub mod console_line;
 /// Hardware-free, so it is tested on the host; its only user is `console`, so
