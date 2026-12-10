@@ -8,16 +8,44 @@
 use core::fmt::{self, Write as _};
 
 /// Words the record takes in RTC memory.
-pub const WORDS: usize = 5 + FILE_BYTES / 4 + MESSAGE_BYTES / 4;
-/// A record in this layout; differs from the pointer layout's magic, so a
+pub const WORDS: usize = TRAP_WORD + 3;
+/// A record in this layout; differs from every earlier layout's magic, so a
 /// crumb an older image left is ignored rather than misread.
-const MAGIC: u32 = 0x6D35_C0DF;
+const MAGIC: u32 = 0x6D35_C0E0;
 /// The file name's tail: the end names the module.
 const FILE_BYTES: usize = 64;
 /// The message's head.
 const MESSAGE_BYTES: usize = 56;
 const FILE_WORD: usize = 5;
 const MESSAGE_WORD: usize = FILE_WORD + FILE_BYTES / 4;
+/// Whether a trap was recorded, then its PC and faulting address.
+const TRAP_WORD: usize = MESSAGE_WORD + MESSAGE_BYTES / 4;
+
+/// Where a CPU exception happened: the two numbers that place it in an
+/// image, which the message's head never reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trap {
+    pub pc: u32,
+    /// The address a load or store faulted on.
+    pub vaddr: u32,
+}
+
+/// The trap an exception panic's text names: esp-hal prints the Xtensa trap
+/// frame as `Context { PC: <decimal>, …, EXCVADDR: <decimal>, … }`.
+#[must_use]
+pub fn trap_of(text: &str) -> Option<Trap> {
+    let field = |name: &str| {
+        let (_, rest) = text.split_once(name)?;
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .map_or(rest, |end| &rest[..end]);
+        digits.parse().ok()
+    };
+    Some(Trap {
+        pc: field("PC: ")?,
+        vaddr: field("EXCVADDR: ").unwrap_or(0),
+    })
+}
 
 /// A panic recovered from the previous run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +58,8 @@ pub struct Crumb {
     file_len: usize,
     message: [u8; MESSAGE_BYTES],
     message_len: usize,
+    /// The CPU exception the panic reports, if it was one.
+    pub trap: Option<Trap>,
 }
 
 impl Crumb {
@@ -46,23 +76,22 @@ impl Crumb {
     }
 }
 
+/// The trap right after the place, before the message: a reader that keeps
+/// only a line's head still gets what decodes it.
 impl fmt::Display for Crumb {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}:{}:{}: {} (reason {:#010x})",
-            self.file(),
-            self.line,
-            self.column,
-            self.message(),
-            self.reason
-        )
+        write!(f, "{}:{}:{}: ", self.file(), self.line, self.column)?;
+        if let Some(Trap { pc, vaddr }) = self.trap {
+            write!(f, "[pc {pc:#010x} vaddr {vaddr:#010x}] ")?;
+        }
+        write!(f, "{} (reason {:#010x})", self.message(), self.reason)
     }
 }
 
-/// Write the record of a panic at `file:line:column` with `message` and its
-/// `reason` digest into `words`, in place: the panicking stack has no room for a
-/// copy. The magic goes in last, so a record cut short is not one.
+/// Write the record of a panic at `file:line:column` with `message`, its
+/// `reason` digest and the `trap` it reports into `words`, in place: the
+/// panicking stack has no room for a copy. The magic goes in last, so a record
+/// cut short is not one.
 pub fn encode(
     words: &mut [u32; WORDS],
     file: &str,
@@ -70,6 +99,7 @@ pub fn encode(
     column: u32,
     message: impl fmt::Display,
     reason: u32,
+    trap: Option<Trap>,
 ) {
     clear(words);
     let file = tail(file, FILE_BYTES);
@@ -78,12 +108,15 @@ pub fn encode(
     words[3] = column;
     pack(&mut words[FILE_WORD..MESSAGE_WORD], 0, file.as_bytes());
     let mut head = MessageHead {
-        words: &mut words[MESSAGE_WORD..],
+        words: &mut words[MESSAGE_WORD..TRAP_WORD],
         len: 0,
         cut: false,
+        started: false,
     };
     let _ = write!(head, "{message}");
     words[4] = file.len() as u32 | (head.len as u32) << 16;
+    let Trap { pc, vaddr } = trap.unwrap_or(Trap { pc: 0, vaddr: 0 });
+    words[TRAP_WORD..].copy_from_slice(&[u32::from(trap.is_some()), pc, vaddr]);
     words[0] = MAGIC;
 }
 
@@ -105,9 +138,13 @@ pub fn decode(words: &[u32; WORDS]) -> Option<Crumb> {
         file_len,
         message: [0; MESSAGE_BYTES],
         message_len,
+        trap: (words[TRAP_WORD] == 1).then(|| Trap {
+            pc: words[TRAP_WORD + 1],
+            vaddr: words[TRAP_WORD + 2],
+        }),
     };
     unpack(&words[FILE_WORD..MESSAGE_WORD], &mut c.file);
-    unpack(&words[MESSAGE_WORD..], &mut c.message);
+    unpack(&words[MESSAGE_WORD..TRAP_WORD], &mut c.message);
     Some(c)
 }
 
@@ -116,11 +153,14 @@ pub fn clear(words: &mut [u32; WORDS]) {
     words[0] = 0;
 }
 
-/// Keeps the first [`MESSAGE_BYTES`] of what is written, in the record's words.
+/// Keeps the first [`MESSAGE_BYTES`] of what is written, in the record's words,
+/// from its first visible character: esp-hal's exception message opens with
+/// blank lines.
 struct MessageHead<'a> {
     words: &'a mut [u32],
     len: usize,
     cut: bool,
+    started: bool,
 }
 
 impl fmt::Write for MessageHead<'_> {
@@ -128,6 +168,8 @@ impl fmt::Write for MessageHead<'_> {
         if self.cut {
             return Ok(());
         }
+        let s = if self.started { s } else { s.trim_start() };
+        self.started |= !s.is_empty();
         let kept = head(s, MESSAGE_BYTES - self.len);
         pack(self.words, self.len, kept.as_bytes());
         self.len += kept.len();
@@ -179,7 +221,7 @@ mod tests {
     fn encoded(file: &str, line: u32, column: u32, message: &str, reason: u32) -> [u32; WORDS] {
         // What an earlier record or uninitialised memory leaves behind.
         let mut w = [0xffff_ffff; WORDS];
-        encode(&mut w, file, line, column, message, reason);
+        encode(&mut w, file, line, column, message, reason, None);
         w
     }
 
@@ -234,8 +276,61 @@ mod tests {
             1,
             format_args!("{}{}{}", "m".repeat(55), 'ü', 'z'),
             0,
+            None,
         );
         assert_eq!(decode(&w).expect("a record").message(), "m".repeat(55));
+    }
+
+    /// What esp-hal's exception handler panics with on Xtensa, its trap frame
+    /// shortened: the PC and faulting address come long after the 56 bytes of
+    /// message a record keeps.
+    const EXCEPTION: &str = "\n\nException occurred on AppCpu 'LoadProhibited'\n\
+        Context { PC: 1107318828, PS: 395040, A0: 2149848016, EXCCAUSE: 28, EXCVADDR: 16, SAR: 0 }";
+
+    /// The trap is read from the whole text and kept beside the message.
+    #[test]
+    fn an_exception_keeps_its_pc_and_faulting_address() {
+        let trap = trap_of(EXCEPTION);
+        assert_eq!(
+            trap,
+            Some(Trap {
+                pc: 0x4200_582c,
+                vaddr: 16
+            })
+        );
+        let mut w = [0; WORDS];
+        encode(
+            &mut w,
+            "esp-hal/src/exception_handler/mod.rs",
+            10,
+            5,
+            EXCEPTION,
+            0,
+            trap,
+        );
+        let c = decode(&w).expect("a record");
+        assert_eq!(c.trap, trap);
+        assert_eq!(
+            c.message(),
+            "Exception occurred on AppCpu 'LoadProhibited'\nContext { "
+        );
+        assert!(
+            c.to_string().starts_with(
+                "esp-hal/src/exception_handler/mod.rs:10:5: [pc 0x4200582c vaddr 0x00000010] "
+            ),
+            "{c}"
+        );
+    }
+
+    /// A panic that is no exception carries no trap, and shows none.
+    #[test]
+    fn a_plain_panic_has_no_trap() {
+        assert_eq!(trap_of("index out of bounds: the len is 3"), None);
+        let c = decode(&encoded("src/x.rs", 1, 2, "boom", 7)).expect("a record");
+        assert_eq!(
+            (c.trap, c.to_string()),
+            (None, "src/x.rs:1:2: boom (reason 0x00000007)".to_string())
+        );
     }
 
     /// Uninitialised RTC memory, an older layout or a torn write is not a panic.
