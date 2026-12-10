@@ -867,6 +867,7 @@ fn write_panic_crumb(info: &core::panic::PanicInfo<'_>, msg: &str) {
         column,
         info.message(),
         reason_digest(msg),
+        super::panic_crumb::trap_of(info.message()),
     );
 }
 
