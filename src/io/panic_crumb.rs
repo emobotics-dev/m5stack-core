@@ -18,33 +18,88 @@ const FILE_BYTES: usize = 64;
 const MESSAGE_BYTES: usize = 56;
 const FILE_WORD: usize = 5;
 const MESSAGE_WORD: usize = FILE_WORD + FILE_BYTES / 4;
-/// Whether a trap was recorded, then its PC and faulting address.
+/// The trap's flags, then its PC and faulting address.
 const TRAP_WORD: usize = MESSAGE_WORD + MESSAGE_BYTES / 4;
+/// A trap was recorded.
+const TRAPPED: u32 = 1;
+/// Its faulting address was named.
+const VADDR_KNOWN: u32 = 2;
 
 /// Where a CPU exception happened: the two numbers that place it in an
 /// image, which the message's head never reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Trap {
     pub pc: u32,
-    /// The address a load or store faulted on.
-    pub vaddr: u32,
+    /// The address a load or store faulted on, if the message named it.
+    pub vaddr: Option<u32>,
 }
 
-/// The trap an exception panic's text names: esp-hal prints the Xtensa trap
-/// frame as `Context { PC: <decimal>, …, EXCVADDR: <decimal>, … }`.
+/// The trap an exception panic's message names: esp-hal prints the Xtensa
+/// trap frame as `Context { PC: <decimal>, …, EXCVADDR: <decimal>, … }`, and
+/// with sixteen registers between the two no fixed-size copy of the text
+/// holds both. So the message is read as it is formatted, field by field.
 #[must_use]
-pub fn trap_of(text: &str) -> Option<Trap> {
-    let field = |name: &str| {
-        let (_, rest) = text.split_once(name)?;
-        let digits = rest
-            .find(|c: char| !c.is_ascii_digit())
-            .map_or(rest, |end| &rest[..end]);
-        digits.parse().ok()
-    };
+pub fn trap_of(message: impl fmt::Display) -> Option<Trap> {
+    let mut scan = TrapScan::default();
+    let _ = write!(scan, "{message}");
+    scan.finish();
     Some(Trap {
-        pc: field("PC: ")?,
-        vaddr: field("EXCVADDR: ").unwrap_or(0),
+        pc: scan.fields[0]?,
+        vaddr: scan.fields[1],
     })
+}
+
+/// The trap frame fields [`trap_of`] reads, as `<name>: <decimal>`.
+const TRAP_FIELDS: [&[u8]; 2] = [b"PC: ", b"EXCVADDR: "];
+
+/// Matches [`TRAP_FIELDS`] in a text written in pieces of any size.
+#[derive(Default)]
+struct TrapScan {
+    /// How much of each field's name the text has just matched.
+    matched: [usize; 2],
+    /// The field whose value is being read, and the value so far.
+    reading: Option<(usize, u32)>,
+    fields: [Option<u32>; 2],
+}
+
+impl TrapScan {
+    fn byte(&mut self, b: u8) {
+        if let Some((field, value)) = self.reading {
+            if let Some(digit) = char::from(b).to_digit(10) {
+                self.reading = Some((field, value.wrapping_mul(10).wrapping_add(digit)));
+                return;
+            }
+            self.finish();
+        }
+        for (field, name) in TRAP_FIELDS.iter().enumerate() {
+            let at = self.matched[field];
+            self.matched[field] = if name[at] == b {
+                at + 1
+            } else {
+                usize::from(name[0] == b)
+            };
+            if self.matched[field] == name.len() {
+                self.matched[field] = 0;
+                if self.fields[field].is_none() {
+                    self.reading = Some((field, 0));
+                }
+            }
+        }
+    }
+
+    /// Keep the value being read, if any.
+    fn finish(&mut self) {
+        if let Some((field, value)) = self.reading.take() {
+            self.fields[field] = Some(value);
+        }
+    }
+}
+
+impl fmt::Write for TrapScan {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        s.bytes().for_each(|b| self.byte(b));
+        Ok(())
+    }
 }
 
 /// A panic recovered from the previous run.
@@ -82,7 +137,11 @@ impl fmt::Display for Crumb {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}:{}: ", self.file(), self.line, self.column)?;
         if let Some(Trap { pc, vaddr }) = self.trap {
-            write!(f, "[pc {pc:#010x} vaddr {vaddr:#010x}] ")?;
+            write!(f, "[pc {pc:#010x} vaddr ")?;
+            match vaddr {
+                Some(vaddr) => write!(f, "{vaddr:#010x}] ")?,
+                None => f.write_str("?] ")?,
+            }
         }
         write!(f, "{} (reason {:#010x})", self.message(), self.reason)
     }
@@ -115,8 +174,11 @@ pub fn encode(
     };
     let _ = write!(head, "{message}");
     words[4] = file.len() as u32 | (head.len as u32) << 16;
-    let Trap { pc, vaddr } = trap.unwrap_or(Trap { pc: 0, vaddr: 0 });
-    words[TRAP_WORD..].copy_from_slice(&[u32::from(trap.is_some()), pc, vaddr]);
+    let flags = trap.map_or(0, |t| {
+        TRAPPED | if t.vaddr.is_some() { VADDR_KNOWN } else { 0 }
+    });
+    let (pc, vaddr) = trap.map_or((0, 0), |t| (t.pc, t.vaddr.unwrap_or(0)));
+    words[TRAP_WORD..].copy_from_slice(&[flags, pc, vaddr]);
     words[0] = MAGIC;
 }
 
@@ -138,9 +200,9 @@ pub fn decode(words: &[u32; WORDS]) -> Option<Crumb> {
         file_len,
         message: [0; MESSAGE_BYTES],
         message_len,
-        trap: (words[TRAP_WORD] == 1).then(|| Trap {
+        trap: (words[TRAP_WORD] & TRAPPED != 0).then(|| Trap {
             pc: words[TRAP_WORD + 1],
-            vaddr: words[TRAP_WORD + 2],
+            vaddr: (words[TRAP_WORD] & VADDR_KNOWN != 0).then_some(words[TRAP_WORD + 2]),
         }),
     };
     unpack(&words[FILE_WORD..MESSAGE_WORD], &mut c.file);
@@ -295,7 +357,7 @@ mod tests {
             trap,
             Some(Trap {
                 pc: 0x4200_582c,
-                vaddr: 16
+                vaddr: Some(16)
             })
         );
         let mut w = [0; WORDS];
@@ -320,6 +382,110 @@ mod tests {
             ),
             "{c}"
         );
+    }
+
+    /// The whole trap frame, every field in xtensa-lx-rt's order and each at
+    /// its widest, written a byte at a time: no length and no cut between
+    /// pieces loses the PC or the faulting address.
+    #[test]
+    fn a_whole_trap_frame_in_any_pieces_yields_both_fields() {
+        let names = [
+            "PC",
+            "PS",
+            "A0",
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "A5",
+            "A6",
+            "A7",
+            "A8",
+            "A9",
+            "A10",
+            "A11",
+            "A12",
+            "A13",
+            "A14",
+            "A15",
+            "SAR",
+            "EXCCAUSE",
+            "EXCVADDR",
+            "LBEG",
+            "LEND",
+            "LCOUNT",
+            "THREADPTR",
+            "SCOMPARE1",
+            "BR",
+            "ACCLO",
+            "ACCHI",
+            "M0",
+            "M1",
+            "M2",
+            "M3",
+            "F64R_LO_CPENABLE",
+            "F64R_HI",
+            "F64S",
+            "FCR",
+            "FSR",
+        ];
+        let value = |name: &str| match name {
+            "PC" => 4_294_967_295_u32,
+            "EXCVADDR" => 16,
+            _ => 4_000_000_000,
+        };
+        let fields: std::vec::Vec<_> = names.iter().map(|n| format!("{n}: {}", value(n))).collect();
+        let frame = format!(
+            "\n\nException occurred on ProCpu 'LoadProhibited'\nContext {{ {} }}",
+            fields.join(", ")
+        );
+        assert!(
+            frame.len() > 352,
+            "a frame longer than the console's line, as on the board"
+        );
+        struct Bytewise<'a>(&'a str);
+        impl fmt::Display for Bytewise<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.chars().try_for_each(|c| f.write_char(c))
+            }
+        }
+        let want = Some(Trap {
+            pc: u32::MAX,
+            vaddr: Some(16),
+        });
+        assert_eq!(trap_of(&frame), want);
+        assert_eq!(trap_of(Bytewise(&frame)), want);
+    }
+
+    /// A frame whose faulting address is missing keeps the PC and shows the
+    /// address as unknown, never as an address.
+    #[test]
+    fn a_missing_faulting_address_is_unknown_not_zero() {
+        let trap = trap_of("Context { PC: 1107318828, PS: 395040 }");
+        assert_eq!(
+            trap,
+            Some(Trap {
+                pc: 0x4200_582c,
+                vaddr: None
+            })
+        );
+        let mut w = [0; WORDS];
+        encode(&mut w, "f.rs", 1, 1, "x", 0, trap);
+        let c = decode(&w).expect("a record");
+        assert_eq!(c.trap, trap);
+        assert!(
+            c.to_string()
+                .starts_with("f.rs:1:1: [pc 0x4200582c vaddr ?] "),
+            "{c}"
+        );
+    }
+
+    /// A record an older image left, in the layout before traps, is refused.
+    #[test]
+    fn the_layout_before_traps_is_refused() {
+        let mut w = encoded("f", 1, 1, "m", 0);
+        w[0] = 0x6D35_C0DF;
+        assert_eq!(decode(&w), None);
     }
 
     /// A panic that is no exception carries no trap, and shows none.
