@@ -56,7 +56,7 @@ jobs:
   docs:
     name: rustdoc (ESP32 + ESP32-S3)
     runs-on: [rust, esp32]
-    container: registry:3000/emobotics/ci-images/esp-ci:v6
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
 
     steps:
       - name: Checkout

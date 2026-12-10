@@ -4,7 +4,7 @@
 # toolchain 1.100.0.0 for both boards, esp-clang, esp-llvm's ld.lld, Miri) plus espflash,
 # probe-rs, ESP-IDF, openocd and gdb, so a developer builds with exactly what CI builds with.
 # Keep the tag in step with .forgejo/workflows/ci.yml's esp-ci.
-FROM registry:3000/emobotics/ci-images/esp-dev:v6 AS toolchain
+FROM ghcr.io/emobotics-dev/ci-images/esp-dev:v9 AS toolchain
 
 # Stage 2: the clco base container.
 # Despite the image name, this is NOT a Claude Code redistribution — it's the clco
