@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed
+
+- **The HIL harness `m5stack-core-hil` (binary `m5stack-hil`) moved to
+  [`esp32-platform`](https://github.com/emobotics-dev/esp32-platform) as `esp32-hil`**,
+  merged with `korvo1-bsp`'s. This repository carries no harness: `tools/hil.sh` is
+  gone, and the wrappers run the `esp32-hil` on `PATH` or in `$ESP32_HIL`. For a rig:
+  the config variable is `ESP32_HIL_CONFIG`, the lock variable `ESP32_HIL_LOCK_DIR`,
+  a `port` board in `hil.toml` must name its `chip`, and espflash reaches an
+  ESP32-S3 only with `--recover`. A crate that used the library depends on
+  `esp32-hil`, where `Board::cores3` is `Board::usb_jtag` and
+  `FlashConfig::cores3`/`fire27` are `usb_jtag`/`esp32`.
+
 ### Added
 
 - **`board::cores3::power_reasons(i2c)`** reads why the AXP2101 last switched on

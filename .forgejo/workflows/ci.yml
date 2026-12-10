@@ -209,27 +209,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Two HOST crates that no board leg builds: the harness is in its own
-      # workspace, and `--workspace` reaches neither. Their logic needs no
-      # board, so the full suites run here; tests that DO need one are
-      # `#[ignore]`d and stay out. Without these both could rot unnoticed while
-      # every board build stayed green.
+      # The build helper is a HOST crate no board leg builds: it is in its own
+      # workspace, which `--workspace` does not reach.
       #
       # `working-directory`, NOT `--manifest-path` or `-p` from the root: cargo
       # reads .cargo/config.toml from the CURRENT DIRECTORY, so from the root
       # the Xtensa pin applies and a std crate dies with "can't find crate for
-      # `std`". Being in the crate's directory is what lets its own config
-      # (host target, build-std=["std"]) take effect.
-      # `-D warnings` as RUSTFLAGS is safe for these two and NOT for the board
-      # legs: the env var replaces `target.<triple>.rustflags` wholesale, and the
-      # boards keep their linker args there (so theirs lives in .cargo/config.toml
-      # instead). Nothing sets rustflags for the host target.
-      - name: Test HIL harness (host)
-        working-directory: m5stack-core-hil
-        env:
-          RUSTFLAGS: -D warnings
-        run: cargo test
-
+      # `std`".
+      # `-D warnings` as RUSTFLAGS is safe here and NOT for the board legs: the
+      # env var replaces `target.<triple>.rustflags` wholesale, and the boards
+      # keep their linker args there.
       - name: Test build helper (host)
         working-directory: m5stack-core-build
         env:
@@ -248,10 +237,6 @@ jobs:
       - name: Clippy BSP hardware-free modules (host)
         run: cargo clippy --lib --tests --target x86_64-unknown-linux-gnu --config 'unstable.build-std=["std"]' -- -D warnings
 
-      - name: Clippy HIL harness (host)
-        working-directory: m5stack-core-hil
-        run: cargo clippy --all-targets -- -D warnings
-
       - name: Clippy build helper (host)
         working-directory: m5stack-core-build
         run: cargo clippy --all-targets -- -D warnings
@@ -265,17 +250,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Three invocations because there are three workspaces: the BSP, and the
-      # two host crates that `--workspace` does not reach. Without this leg the
-      # tree drifts unnoticed — it had accumulated 429 diffs across 53 files
-      # before anyone looked. `m5stack-core-hil` formats to its OWN
-      # rustfmt.toml (wider, its own import order); the other two take rustfmt's
-      # defaults, which is what that file says it intends.
+      # Two invocations because there are two workspaces: the BSP, and the
+      # build helper that `--workspace` does not reach.
       - name: rustfmt (BSP + examples)
-        run: cargo fmt --check
-
-      - name: rustfmt (HIL harness)
-        working-directory: m5stack-core-hil
         run: cargo fmt --check
 
       - name: rustfmt (build helper)
@@ -296,9 +273,7 @@ jobs:
       # peripheral address is E0080 "dangling reference ... has no provenance"
       # — MMIO is not an allocation and cannot become one under Miri's model —
       # so chip code is gated on `target_os = "none"` and never built here. Examples are `#![no_main]`, so they carry
-      # no test harness either. Note also what this leg does NOT cover: the only
-      # `unsafe` in the repo is serial.rs's two ioctls, reachable solely through
-      # a real tty, so every test that touches them is `#[ignore]`d.
+      # no test harness either.
       #
       # `cd /tmp` deliberately inverts the rule the `host` leg above states.
       # Miri builds its own MIR-only sysroot by running cargo in the CURRENT
@@ -313,14 +288,6 @@ jobs:
 
       - name: Miri (BSP hardware-free modules)
         run: cd /tmp && cargo +nightly miri test --lib --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
-
-      # Isolation is disabled only here, and only because it is load-bearing: a
-      # `flash` test opens a fixture file, which Miri refuses under isolation.
-      # The build helper keeps the stricter default.
-      - name: Miri (HIL harness)
-        env:
-          MIRIFLAGS: -Zmiri-disable-isolation
-        run: cd /tmp && cargo +nightly miri test --manifest-path "$GITHUB_WORKSPACE/m5stack-core-hil/Cargo.toml"
 
   # DO NOT RENAME: master's protection requires this exact context string, so
   # renaming silently disarms the gate — a required check that stops existing

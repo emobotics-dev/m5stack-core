@@ -43,7 +43,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KIND="${1:-}"
 BIN="${2:-}"
 if [ -z "$KIND" ] || [ -z "$BIN" ]; then
-    echo "usage: $0 <cores3|fire27> <example> [seconds] [extra m5stack-hil flags...]" >&2
+    echo "usage: $0 <cores3|fire27> <example> [seconds] [extra esp32-hil flags...]" >&2
     exit 2
 fi
 shift 2
@@ -130,7 +130,12 @@ trap stop_video EXIT
 ENSURE=(--ensure-image "$root/target/$TARGET/release/examples/$BIN")
 [ "${DEMO_ENSURE:-1}" != "0" ] || ENSURE=()
 
-"$root/tools/hil.sh" \
+HIL=${ESP32_HIL:-esp32-hil}
+command -v "$HIL" >/dev/null || {
+    echo "$0: no $HIL: install esp32-hil from esp32-platform, or point \$ESP32_HIL at it" >&2
+    exit 1
+}
+"$HIL" --out "$root/work/hil" \
     --board "$BOARD" ${HIL_RIG:+--rig "$HIL_RIG"} \
     "${ENSURE[@]}" \
     --capture "$SECS" "$@"

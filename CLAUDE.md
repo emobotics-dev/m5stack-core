@@ -113,16 +113,17 @@ esp-hal family's 1.95; claiming lower is a promise the crate cannot keep.
 
 ## HIL (hardware-in-the-loop)
 
-**Use the harness — do not hand-roll a runner.** `m5stack-core-hil` (host crate,
-binary `m5stack-hil`) owns claiming a board, flashing it only when it is not
+**Use the harness — do not hand-roll a runner.** `esp32-hil`, the host tool of
+[`esp32-platform`](https://github.com/emobotics-dev/esp32-platform), owns claiming a board, flashing it only when it is not
 already running the image, and capturing output without losing any. Wrappers and
 setup: [`tools/README.md`](tools/README.md). One-time: `cp hil.toml.example
-hil.toml`.
+hil.toml`. The harness is not part of this repository: install it from
+esp32-platform, and the wrappers find it on `PATH` or in `$ESP32_HIL`.
 
 ```sh
 tools/cores3-run.sh display 20            # build, ensure the image, capture
 tools/fire27-run.sh m5go 20               # the same, other board
-tools/hil.sh --board cores3 --read-identity
+esp32-hil --board cores3 --read-identity
 tools/hil-smoke.sh                        # a curated set, both boards, asserted
 ```
 
@@ -158,8 +159,8 @@ the one-shot `[psram] RESULT: PASS` — and one only a working subsystem can
 emit. A line a dead board could still print is worse than no case.
 
 **The board lock is machine-wide and the kernel owns it.** A run `flock`s
-`/worktrees/m5stack-hil-locks/<board>.lock` (override with `--lock-dir` /
-`$M5STACK_HIL_LOCK_DIR`), so a claim is visible to *every* container on this
+`/worktrees/esp32-hil-locks/<board>.lock` (override with `--lock-dir` /
+`$ESP32_HIL_LOCK_DIR`), so a claim is visible to *every* container on this
 host — that shared path is the point, since the bench is shared. Being refused
 means another run genuinely holds the board: the message quotes its checkout and
 command line, and the answer is to wait or talk to whoever owns it. **Never `rm`
@@ -233,9 +234,9 @@ and never lets go of the port — that is what catches the identity line at
   you find yourself editing a runner script to do a run, that script is wrong —
   the varying part belongs on the command line or in `hil.toml`.
 
-## Host tests: the host crates and the library's hardware-free modules
+## Host tests: the build helper and the library's hardware-free modules
 
-CI's `host` and `miri` legs run `m5stack-core-build`, `m5stack-core-hil` and the
+CI's `host` and `miri` legs run `m5stack-core-build` and the
 **library's hardware-free modules** (today `io::pps_plan`). The library builds on
 the host because every esp-* dependency (and the examples' dev-dependencies) is
 `[target.'cfg(target_os = "none")']`, and every chip module is gated on
@@ -252,19 +253,10 @@ cd /tmp && cargo +nightly miri test --lib --manifest-path <repo>/Cargo.toml
 
 Examples are `#![no_main]`, so they carry no harness.
 
-Run it the way CI does, **from outside the repo**. Miri builds its MIR-only
+Run Miri the way CI does, **from outside the repo**. Miri builds its MIR-only
 sysroot by running cargo in the current directory, so from inside it inherits
 `build-std` from `.cargo/config.toml`, stacks that on the sysroot's own `core`,
-and dies on `E0464` *"multiple candidates for `rmeta` dependency `core`"*:
-
-```sh
-cd /tmp && cargo +nightly miri test --manifest-path <repo>/m5stack-core-hil/Cargo.toml
-```
-
-`MIRIFLAGS=-Zmiri-disable-isolation` is required for the harness (a `flash` test
-opens a file); the build helper keeps the stricter default. Note what stays
-uncovered: the repo's only `unsafe` is `serial.rs`'s two ioctls, reachable solely
-through a real tty, so Miri executes none of it.
+and dies on `E0464` *"multiple candidates for `rmeta` dependency `core`"*.
 
 ## No probabilistic fixes (hardware bugs)
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# HIL rig configuration for `m5stack-hil`. Copy to `hil.toml` (gitignored) and
+# HIL rig configuration for `esp32-hil`. Copy to `hil.toml` (gitignored) and
 # edit for your bench:
 #
 #     cp hil.toml.example hil.toml
@@ -10,8 +10,8 @@
 # a rig rather than about the code — swapping hardware, or moving to a second
 # rig, is an edit to this file and to nothing else.
 #
-# Looked for in this order: $M5STACK_HIL_CONFIG, then `hil.toml` here or in any
-# parent directory, then ~/.config/m5stack-hil/hil.toml.
+# Looked for in this order: $ESP32_HIL_CONFIG, then `hil.toml` here or in any
+# parent directory, then ~/.config/esp32-hil/hil.toml.
 #
 # Unknown keys are an ERROR, not something skipped — a typo must fail the run
 # rather than silently leave a setting at its default.
@@ -45,8 +45,8 @@ mac = "1C:DB:D4:BA:83:38"
 #                 On a board with a probe: recovery of a bricked board only.
 #   openocd       over JTAG through OpenOCD. Recovery of a bricked board only.
 #
-# On a `mac` board, espflash and openocd (here and for `flash` below) are
-# refused unless the run passes `--recover`.
+# On a `mac` board and on every esp32s3, espflash and openocd (here and for
+# `flash` below) are refused unless the run passes `--recover`.
 #
 # reset = "probe-rs"
 
@@ -86,9 +86,12 @@ mac = "1C:DB:D4:BA:83:38"
 # CP2104, which produces a longer path ending `-if00-port0`. Find yours with:
 #     ls /dev/serial/by-id/
 #
+# A `port` board must name its `chip`: a path does not tell it.
+#
 # [rigs.bench.fire27]
 # port = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5864000922-if00"
 # id   = "fire27-5864000922"
+# chip = "esp32"
 #
 # Note the serial in that path is the ONLY thing separating this board from
 # another 1a86 device on the same bench. Copy it from `ls`, do not retype it.
@@ -114,7 +117,7 @@ mac = "1C:DB:D4:BA:83:38"
 # chip = "esp32" picks the ESP32 flash defaults, including flash_freq = "80mhz".
 # If a freshly written board does not come up, try "40mhz" — espflash's own
 # default, and the safe value for a part that cannot run at 80.
-# chip = "esp32"
+# flash_freq = "40mhz"
 #
 # Reset defaults to "serial-lines" for a `port` board: the harness pulses RTS
 # itself, on the port it is already holding, so the boot is captured from the

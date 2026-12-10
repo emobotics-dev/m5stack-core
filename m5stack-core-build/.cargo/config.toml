@@ -17,7 +17,5 @@ target = "x86_64-unknown-linux-gnu"
 # that is inherited here too. Left alone it rebuilds `core` for the host on top
 # of the `core` the host toolchain already ships, and the compile dies with
 # "duplicate lang item in crate `core`: sized".
-#
-# Same resolution as `m5stack-core-hil`, for the same reason.
 [unstable]
 build-std = ["std"]

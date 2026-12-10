@@ -20,15 +20,17 @@ board **names** to MACs and ports, so nothing else ever spells one out — a
 swapped board or a second rig is an edit to that file alone. Unknown keys in it
 are an error, not something silently skipped.
 
-## `hil.sh` — run the harness
+## `esp32-hil` — the harness
 
-Builds `m5stack-core-hil` if needed and forwards every argument to it.
+The harness is `esp32-hil`, a host tool of `esp32-platform`. It is not part of
+this repository and nothing here installs it: install it from there. The
+wrappers below run `esp32-hil` from `PATH`, or the binary `$ESP32_HIL` names.
 
 ```sh
-tools/hil.sh --board cores3 --read-identity
-tools/hil.sh --board cores3 --ensure-image target/xtensa-esp32s3-none-elf/release/display
-tools/hil.sh --board cores3 --capture 20 --until 'wifi: got ip'
-tools/hil.sh --help
+esp32-hil --board cores3 --read-identity
+esp32-hil --board cores3 --ensure-image target/xtensa-esp32s3-none-elf/release/display
+esp32-hil --board cores3 --capture 20 --until 'wifi: got ip'
+esp32-hil --help
 ```
 
 It encodes *where the harness lives* and nothing about what it does, which is
@@ -54,8 +56,9 @@ tools/fire27-run.sh onewire 30           # onewire is Fire27-only
 | `HIL_RIG` | the file's `default_rig` | rig name in `hil.toml` |
 | `DEMO_FEATURES` | the board kind | cargo features for the demo build |
 | `PANEL_VIDEO` | record | `0` to skip recording the panel |
+| `ESP32_HIL` | `esp32-hil` on `PATH` | the harness binary to run |
 
-Trailing arguments are forwarded to `m5stack-hil` verbatim.
+Trailing arguments are forwarded to `esp32-hil` verbatim.
 
 Each run also leaves **video of the panel** in
 `work/hil/<board>-<example>-panel.mp4`, recorded from the bench phone's camera
@@ -296,7 +299,7 @@ Three properties, and each is the kernel's rather than this crate's:
   inode, and then two runs both believe they own the board. The file staying
   behind, empty and unlocked, is the correct resting state.
 
-The directory is `--lock-dir`, else `$M5STACK_HIL_LOCK_DIR`, else the first of
+The directory is `--lock-dir`, else `$ESP32_HIL_LOCK_DIR`, else the first of
 `/worktrees` or `~/worktrees` that exists (in a clco container the former is the
 host's `~/worktrees`, shared with every other container on the machine — which
 is exactly the scope a board lock needs). Failing those it falls back to

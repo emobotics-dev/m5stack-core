@@ -713,18 +713,20 @@ Notes:
   `libclang` for `bindgen` (with `BINDGEN_EXTRA_CLANG_ARGS` pointing at the
   newlib sysroot) — all provided by the devcontainer.
 
-## Hardware-in-the-loop (`m5stack-core-hil`)
+## Hardware-in-the-loop (`esp32-hil`)
 
-A **host-side** companion crate in this repo (binary `m5stack-hil`) for driving a
+The **host-side** harness of
+[`esp32-platform`](https://github.com/emobotics-dev/esp32-platform), for driving a
 board from a workstation or CI: claim it, put the right image on it, capture what
 it says, and — optionally — judge the result. It is not part of the published
-BSP and no firmware depends on it.
+BSP and no firmware depends on it. Install it from esp32-platform: the wrappers
+here find it on `PATH`, or where `$ESP32_HIL` says.
 
 ```sh
 cp hil.toml.example hil.toml              # once: name your boards
 tools/cores3-run.sh display 20            # build, ensure the image, capture 20 s
 tools/fire27-run.sh m5go 20               # …the same, for the other board
-tools/hil.sh --board cores3 --read-identity
+esp32-hil --board cores3 --read-identity
 ```
 
 What it is for, and what each piece buys:
