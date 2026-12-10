@@ -37,7 +37,7 @@ use serde::Deserialize;
 
 use crate::{
     board::{Board, Reset},
-    flash::FlashConfig,
+    flash::{FlashConfig, Writer},
 };
 
 /// The file name looked for when none is given.
@@ -95,13 +95,44 @@ pub struct BoardConfig {
     /// mistake unrecoverable rather than merely easy.
     pub flash_baud: Option<u32>,
     pub partition_table: Option<String>,
-    /// How to write an image: `"espflash"` (the default) over the ROM's serial
-    /// link, or `"openocd"` over JTAG ([`crate::openocd`]), which needs neither
-    /// the firmware nor that link. `"openocd"` needs a CoreS3 `mac`.
+    /// How to write an image: `"probe-rs"` over JTAG, the default for a board
+    /// given by `mac`; `"espflash"`, the only writer for a board given by
+    /// `port`. For a board with a probe, `"espflash"` and `"openocd"` are for
+    /// recovering a bricked target only.
     pub flash: Option<String>,
 }
 
+/// What a run is for. espflash and OpenOCD may reach a board that has a probe
+/// only to recover it after it was bricked; everything else is routine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Programming and starting a board: probe-rs wherever there is a probe.
+    Routine,
+    /// Recovering a bricked board (`--recover`): admits espflash and OpenOCD.
+    Recovery,
+}
+
 impl BoardConfig {
+    /// The board and how to write it, for a run with `purpose`.
+    ///
+    /// # Errors
+    /// As [`Self::to_board`]; and, for a [`Purpose::Routine`] run, if a board
+    /// with a probe names espflash or OpenOCD to write or reset it.
+    pub fn resolve(&self, purpose: Purpose) -> Result<(Board, FlashConfig), String> {
+        let board = self.to_board()?;
+        let flash = self.to_flash_config()?;
+        let recovery_only = matches!(board.reset, Reset::Espflash | Reset::OpenOcd { .. })
+            || matches!(flash.writer, Writer::Espflash | Writer::OpenOcd { .. });
+        if self.mac.is_some() && recovery_only && purpose == Purpose::Routine {
+            return Err(format!(
+                "board {} has a probe: espflash and OpenOCD may write or reset it only to recover it \
+                 after it was bricked (--recover). probe-rs is the routine route.",
+                board.id
+            ));
+        }
+        Ok((board, flash))
+    }
+
     /// Turn this into an addressable board.
     ///
     /// # Errors
@@ -109,7 +140,7 @@ impl BoardConfig {
     /// without `id` — a lock keyed to a tty path would let two runs claim one
     /// board under two names, so the stable id is required rather than
     /// invented.
-    pub fn to_board(&self) -> Result<Board, String> {
+    fn to_board(&self) -> Result<Board, String> {
         let mut b = match (&self.mac, &self.port) {
             (Some(mac), None) => Board::cores3(mac),
             (None, Some(port)) => {
@@ -140,25 +171,33 @@ impl BoardConfig {
             }
             Some("serial-lines") => b.reset = Reset::SerialLines,
             Some("espflash") => b.reset = Reset::Espflash,
-            Some("openocd") => b.reset = Reset::OpenOcd { serial: self.jtag_serial("reset")? },
+            Some("openocd") => b.reset = Reset::OpenOcd { serial: self.openocd_serial("reset")? },
             Some(other) => {
                 return Err(format!(
-                    "unknown `reset` value `{other}`; use \"probe-rs\", \"serial-lines\", \"espflash\" or \"openocd\""
+                    "unknown `reset` value `{other}`; use \"probe-rs\", \"serial-lines\", or for recovery \"espflash\" or \"openocd\""
                 ));
             }
-        }
-        match self.flash.as_deref() {
-            None | Some("espflash") => {}
-            Some("openocd") => {
-                self.jtag_serial("flash")?;
-            }
-            Some(other) => return Err(format!("unknown `flash` value `{other}`; use \"espflash\" or \"openocd\"")),
         }
         Ok(b)
     }
 
-    /// The probe serial OpenOCD selects the board by: its MAC, on an S3.
-    fn jtag_serial(&self, key: &str) -> Result<String, String> {
+    /// The writer `flash` names, defaulting to probe-rs wherever a probe is
+    /// known: a board given by `mac` carries its USB-Serial-JTAG.
+    fn writer(&self) -> Result<Writer, String> {
+        let probe = self.mac.as_deref().map(crate::board::esp_jtag_probe);
+        match (self.flash.as_deref(), probe) {
+            (None | Some("probe-rs"), Some(probe)) => Ok(Writer::ProbeRs { probe }),
+            (Some("probe-rs"), None) => Err("`flash = \"probe-rs\"` needs `mac`: the probe is named by it".into()),
+            (None | Some("espflash"), _) => Ok(Writer::Espflash),
+            (Some("openocd"), _) => Ok(Writer::OpenOcd { serial: self.openocd_serial("flash")? }),
+            (Some(other), _) => Err(format!(
+                "unknown `flash` value `{other}`; use \"probe-rs\", or for recovery \"espflash\" or \"openocd\""
+            )),
+        }
+    }
+
+    /// The probe serial OpenOCD selects a CoreS3 by: its MAC.
+    fn openocd_serial(&self, key: &str) -> Result<String, String> {
         if self.chip.as_deref().is_some_and(|c| c != crate::openocd::CHIP) {
             return Err(format!("`{key} = \"openocd\"` is written for the {}", crate::openocd::CHIP));
         }
@@ -171,9 +210,8 @@ impl BoardConfig {
     /// CoreS3's: an ESP32 and an ESP32-S3 do not take the same `espflash`
     /// arguments, and defaulting a Fire27 to the S3's settings would make every
     /// Fire27 entry restate them.
-    #[must_use]
-    pub fn to_flash_config(&self) -> FlashConfig {
-        let mut c = self.chip.as_deref().map_or_else(FlashConfig::cores3, FlashConfig::for_chip);
+    fn to_flash_config(&self) -> Result<FlashConfig, String> {
+        let mut c = FlashConfig::for_chip(self.chip.as_deref().unwrap_or("esp32s3"));
         if let Some(v) = &self.flash_size {
             c.flash_size = Some(v.clone());
         }
@@ -186,10 +224,8 @@ impl BoardConfig {
         if let Some(v) = &self.partition_table {
             c.partition_table = Some(PathBuf::from(v));
         }
-        if self.flash.as_deref() == Some("openocd") {
-            c.jtag.clone_from(&self.mac);
-        }
-        c
+        c.writer = self.writer()?;
+        Ok(c)
     }
 }
 
@@ -358,12 +394,12 @@ mac = "AA:BB:CC:DD:EE:FF"
         let c = Config::parse(SAMPLE).expect("parses");
         // A `chip` picks the whole base, not just the `--chip` argument: a
         // Fire27 must not inherit an ESP32-S3's settings.
-        let f27 = c.board(None, "fire27").expect("defined").to_flash_config();
+        let f27 = c.board(None, "fire27").expect("defined").to_flash_config().expect("valid");
         assert_eq!(f27.chip, "esp32");
         assert_eq!(f27.flash_freq.as_deref(), Some("80mhz"));
         // …and a board that says nothing keeps the CoreS3 default, including the
         // 80 MHz flash clock espflash would otherwise set to 40.
-        let s3 = c.board(None, "cores3").expect("defined").to_flash_config();
+        let s3 = c.board(None, "cores3").expect("defined").to_flash_config().expect("valid");
         assert_eq!(s3.chip, "esp32s3");
         assert_eq!(s3.flash_freq.as_deref(), Some("80mhz"));
         // The write rate is a flash setting and comes from the defaults too. A
@@ -381,7 +417,7 @@ mac = "AA:BB:CC:DD:EE:FF"
             .expect("parses");
         let b = c.board(Some("r"), "b").expect("defined");
         assert_eq!(b.to_board().expect("addressable").baud, 115_200);
-        assert_eq!(b.to_flash_config().baud, Some(460_800));
+        assert_eq!(b.to_flash_config().expect("valid").baud, Some(460_800));
     }
 
     /// A port with no id would have to be locked by its tty path, and a lock
@@ -518,34 +554,92 @@ mac = "AA:BB:CC:DD:EE:FF"
         assert_eq!(c.board(Some("bench"), "cores3").expect("defined").mac.as_deref(), Some("AA:BB"));
     }
 
-    /// The JTAG routes name the probe by the board's MAC, as `adapter serial`.
+    /// A board given by `mac` is written over its JTAG probe, named by the MAC.
     #[test]
-    fn openocd_routes_take_the_probe_from_the_mac() {
-        let c = Config::parse("[rigs.r.b]\nmac = \"24:58:7C:E9:32:48\"\nreset = \"openocd\"\nflash = \"openocd\"\n")
-            .expect("parses");
-        let b = c.board(Some("r"), "b").expect("defined");
-        assert_eq!(b.to_board().expect("ok").reset, Reset::OpenOcd { serial: "24:58:7C:E9:32:48".into() });
-        assert_eq!(b.to_flash_config().jtag.as_deref(), Some("24:58:7C:E9:32:48"));
+    fn probe_rs_writes_a_board_with_a_mac() {
+        let c = Config::parse("[rigs.r.b]\nmac = \"24:58:7C:E9:32:48\"\n").expect("parses");
+        let w = c.board(Some("r"), "b").expect("defined").to_flash_config().expect("valid").writer;
+        assert_eq!(w, Writer::ProbeRs { probe: "303a:1001:24:58:7C:E9:32:48".into() });
     }
 
-    /// Without a MAC there is no probe serial, and the S3's register is not another chip's.
+    /// espflash writes a probe-less board, and a board with a probe only when asked.
     #[test]
-    fn openocd_routes_refuse_what_they_cannot_address() {
+    fn espflash_writes_only_without_a_probe_or_on_request() {
+        for toml in ["[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\n", "[rigs.r.b]\nmac = \"m\"\nflash = \"espflash\"\n"] {
+            let c = Config::parse(toml).expect("parses");
+            assert_eq!(
+                c.board(Some("r"), "b").expect("defined").to_flash_config().expect("valid").writer,
+                Writer::Espflash,
+                "{toml}"
+            );
+        }
+    }
+
+    /// The recovery routes name the OpenOCD probe by the board's MAC.
+    #[test]
+    fn openocd_recovery_routes_take_the_probe_from_the_mac() {
+        let c = Config::parse("[rigs.r.b]\nmac = \"24:58:7C:E9:32:48\"\nreset = \"openocd\"\nflash = \"openocd\"\n")
+            .expect("parses");
+        let (board, flash) = c.board(Some("r"), "b").expect("defined").resolve(Purpose::Recovery).expect("recovery");
+        assert_eq!(board.reset, Reset::OpenOcd { serial: "24:58:7C:E9:32:48".into() });
+        assert_eq!(flash.writer, Writer::OpenOcd { serial: "24:58:7C:E9:32:48".into() });
+    }
+
+    /// A JTAG route without a probe to name, or OpenOCD on another chip, is
+    /// refused even for a recovery.
+    #[test]
+    fn unaddressable_jtag_routes_are_refused() {
         for toml in [
+            "[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\nflash = \"probe-rs\"\n",
             "[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\nflash = \"openocd\"\n",
             "[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\nreset = \"openocd\"\n",
             "[rigs.r.b]\nmac = \"m\"\nchip = \"esp32\"\nflash = \"openocd\"\n",
             "[rigs.r.b]\nmac = \"m\"\nflash = \"jtag\"\n",
         ] {
             let c = Config::parse(toml).expect("parses");
-            assert!(c.board(Some("r"), "b").expect("defined").to_board().is_err(), "{toml}");
+            assert!(c.board(Some("r"), "b").expect("defined").resolve(Purpose::Recovery).is_err(), "{toml}");
         }
     }
 
-    /// espflash stays the writer unless a board asks for JTAG.
+    /// The routes that may reach a board with a probe only to recover it.
+    const RECOVERY_ROUTES: [&str; 4] =
+        ["flash = \"espflash\"\n", "flash = \"openocd\"\n", "reset = \"espflash\"\n", "reset = \"openocd\"\n"];
+
+    /// A routine run refuses espflash and OpenOCD on a board with a probe, and
+    /// says how to ask for a recovery.
     #[test]
-    fn espflash_writes_by_default() {
+    fn a_routine_run_refuses_recovery_routes_on_a_board_with_a_probe() {
+        for route in RECOVERY_ROUTES {
+            let c = Config::parse(&format!("[rigs.r.b]\nmac = \"m\"\n{route}")).expect("parses");
+            let e = c.board(Some("r"), "b").expect("defined").resolve(Purpose::Routine).expect_err(route);
+            assert!(e.contains("--recover"), "{route}: {e}");
+        }
+    }
+
+    /// A recovery run admits them.
+    #[test]
+    fn a_recovery_run_admits_recovery_routes() {
+        for route in RECOVERY_ROUTES {
+            let c = Config::parse(&format!("[rigs.r.b]\nmac = \"m\"\n{route}")).expect("parses");
+            assert!(c.board(Some("r"), "b").expect("defined").resolve(Purpose::Recovery).is_ok(), "{route}");
+        }
+    }
+
+    /// A routine run on a board with a probe writes and resets with probe-rs.
+    #[test]
+    fn a_routine_run_on_a_board_with_a_probe_is_probe_rs_throughout() {
         let c = Config::parse("[rigs.r.b]\nmac = \"m\"\n").expect("parses");
-        assert_eq!(c.board(Some("r"), "b").expect("defined").to_flash_config().jtag, None);
+        let (board, flash) = c.board(Some("r"), "b").expect("defined").resolve(Purpose::Routine).expect("routine");
+        assert!(matches!(board.reset, Reset::ProbeRs { .. }), "{:?}", board.reset);
+        assert!(matches!(flash.writer, Writer::ProbeRs { .. }), "{:?}", flash.writer);
+    }
+
+    /// A board without a probe has no alternative to espflash, so a routine run
+    /// writes it with espflash.
+    #[test]
+    fn a_routine_run_writes_a_probe_less_board_with_espflash() {
+        let c = Config::parse("[rigs.r.b]\nport = \"/dev/x\"\nid = \"i\"\n").expect("parses");
+        let (_, flash) = c.board(Some("r"), "b").expect("defined").resolve(Purpose::Routine).expect("routine");
+        assert_eq!(flash.writer, Writer::Espflash);
     }
 }

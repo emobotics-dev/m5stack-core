@@ -228,6 +228,26 @@ static DRAIN_SIGNAL: Signal<RawMutex, ()> = Signal::new();
 /// has freed space. The non-blocking hot log path ([`push_line`]) ignores it.
 static SPACE_SIGNAL: Signal<RawMutex, ()> = Signal::new();
 
+/// Drain → [`flushed`]: reported each time the drain finds the ring empty,
+/// every byte it took before already written.
+static EMPTY: super::console_flush::EmptyHandshake<RawMutex> =
+    super::console_flush::EmptyHandshake::new();
+
+/// Whether [`install`] spawned a drain, without which [`flushed`] could never return.
+static HAS_DRAIN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Wait until everything logged before this call has been written to the port.
+///
+/// Logging only queues a line; the drain writes it when its executor next runs.
+/// A caller that must know its output left the board, such as a boot identity or
+/// a synchronous program's report, awaits this. Without a drain it returns at once.
+pub async fn flushed() {
+    if !HAS_DRAIN.load(Ordering::Acquire) {
+        return;
+    }
+    EMPTY.wait_until_empty(|| DRAIN_SIGNAL.signal(())).await;
+}
+
 // ---- per-context line buffers: no line is ever on a caller's stack ----
 
 /// A buffer one context at a time may hold. A logger call reaches every stack
@@ -558,6 +578,7 @@ pub fn install(spawner: embassy_executor::Spawner, cfg: Config) -> Console {
             let rx = cfg.serial.map(|res| {
                 let (rx, tx) = install_serial(res);
                 crate::must_spawn!(spawner, drain_task(tx));
+                HAS_DRAIN.store(true, Ordering::Release);
                 rx
             });
             Console { rx }
@@ -772,6 +793,7 @@ pub async fn drain_task(mut tx: ConsoleTxAsync<'static>) {
             shed_accum = 0;
         }
         if n == 0 {
+            EMPTY.report_empty();
             DRAIN_SIGNAL.wait().await;
             continue;
         }

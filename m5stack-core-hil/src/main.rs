@@ -31,7 +31,7 @@ use std::{fs, path::PathBuf, process::ExitCode, time::Duration};
 use clap::{ArgGroup, Args, Parser};
 use m5stack_core_hil::{
     board::{self, Board, Capture},
-    config::Config,
+    config::{Config, Purpose},
     flash::{self, Ensured, FlashConfig},
     listen::{Listener, Outcome},
     lock::{self, BoardLock},
@@ -93,6 +93,11 @@ struct AddressArgs {
     /// Console baud rate
     #[arg(long)]
     baud: Option<u32>,
+
+    /// Recover a bricked board: admits espflash and OpenOCD on a board with a
+    /// probe, which a routine run refuses
+    #[arg(long)]
+    recover: bool,
 }
 
 impl AddressArgs {
@@ -104,16 +109,18 @@ impl AddressArgs {
         let (mut board, flash, banner) = if let Some(name) = &self.board {
             let (path, conf) = self.load_config(name)?;
             let entry = conf.board(self.rig.as_deref(), name).map_err(|e| format!("{}: {e}", path.display()))?;
-            (entry.to_board()?, entry.to_flash_config(), entry.banner.clone())
+            let purpose = if self.recover { Purpose::Recovery } else { Purpose::Routine };
+            let (board, flash) = entry.resolve(purpose)?;
+            (board, flash, entry.banner.clone())
         } else if let Some(mac) = &self.mac {
-            (Board::cores3(mac), FlashConfig::cores3(), None)
+            (Board::cores3(mac), FlashConfig::cores3(mac), None)
         } else if let Some(port) = &self.port {
             // A lock keyed to a tty index would let two runs claim one board
             // under two names, so an explicit port needs an explicit stable id.
             // `requires = "id"` is what enforces that; this states the same fact
             // for a reader rather than trusting the attribute alone.
             let id = self.id.clone().ok_or_else(|| "--port needs --id <stable-id>".to_string())?;
-            (Board::at_port(&id, port, self.baud.unwrap_or(1_000_000)), FlashConfig::cores3(), None)
+            (Board::at_port(&id, port, self.baud.unwrap_or(1_000_000)), FlashConfig::for_chip("esp32s3"), None)
         } else {
             // The `address` group is `required(true)`, so clap refuses long
             // before here. An error rather than a panic if that ever changes.

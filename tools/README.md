@@ -262,9 +262,10 @@ Everything below used to be retyped, or rewritten, per investigation:
   - **Fire27** — no probe, so the harness pulses the tty's **RTS** line itself,
     on the port it is already holding. The USB-serial bridge is a separate chip
     from the ESP32 and does not reset with it, so again nothing is released.
-  - `reset = "espflash"` remains available and is the only route that *does*
-    inherit the race: a subprocess needs the port to itself, so the harness has
-    to let go across the reset. It is a fallback, not a default.
+  - `reset = "espflash"` is the only route that *does* inherit the race: a
+    subprocess needs the port to itself, so the harness has to let go across
+    the reset. On a board with a probe it, like `openocd`, is refused unless the
+    run passes `--recover`: both exist only to recover a bricked board.
 - **truncate-then-retry.** The capture is append-only and streamed to disk as
   bytes arrive, so a failing attempt's evidence survives the recovery from it —
   and a run that dies still has its transcript.
