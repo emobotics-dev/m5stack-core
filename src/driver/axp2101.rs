@@ -278,7 +278,7 @@ impl Axp2101Driver {
     /// value a power-on left there is what a later fault report has to be read against.
     async fn set_reg(&mut self, reg: u8, old: u8, new: u8) -> Result<(), Axp2101Error> {
         if old != new {
-            warn!("AXP2101 reg 0x{:02x}: 0x{:02x} -> 0x{:02x}", reg, old, new);
+            info!("AXP2101 reg 0x{reg:02x}: 0x{old:02x} -> 0x{new:02x}");
             self.write_reg(reg, new).await?;
         }
         Ok(())
