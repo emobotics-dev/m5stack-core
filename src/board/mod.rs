@@ -48,12 +48,9 @@ pub const SCREEN_W: u16 = 320;
 pub const SCREEN_H: u16 = 240;
 
 /// Initialise esp-hal at max CPU clock. Heap setup stays with the app
-/// (sizing is application policy).
-///
-/// Paints the main stack first, while no interrupt is routed, so
-/// [`crate::stack::main_stack_margin`] can report its high-water.
+/// (sizing is application policy), as does painting the main stack: that is
+/// `esp32_platform::stack::paint_main_stack`, called just before this.
 pub fn init() -> Peripherals {
-    crate::stack::paint_main_stack();
     esp_hal::init(esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()))
 }
 

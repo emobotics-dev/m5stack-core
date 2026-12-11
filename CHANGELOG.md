@@ -25,6 +25,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `esp32_platform::identity::line()` instead, and prints the line itself. `heap`
   still pulls `esp-bootloader-esp-idf`; the examples call its `esp_app_desc!()`,
   print no identity, and `tools/` writes them with `esp32-hil --write`.
+- **`monitor`, `stack` and the heap high-water moved to `esp32-platform`**, which
+  carried no board in them: the `monitor`, `exec-trace` and `rtos-trace` features,
+  `monitor::*`, `stack::*`, `mem::sample` and `mem::internal_high_water` are gone.
+  An application enables `esp32-platform`'s `monitor` (and its trace features),
+  calls `esp32_platform::stack::paint_main_stack()` just before `board::init()`,
+  which no longer paints, and reads `esp32_platform::{monitor, heap}`. The build
+  variable `BSP_LATENCY_WARN_US` is now `ESP32_PLATFORM_LATENCY_WARN_US`.
 
 ### Added
 
