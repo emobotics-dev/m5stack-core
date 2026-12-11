@@ -49,6 +49,21 @@ pub enum Axp2101Error {
 /// REG 0x23: DCDC over- and under-voltage power-off. Bit 5 switches the PMIC off when a
 /// DCDC exceeds 120 % of its setting, bits 0-4 when DCDC1-5 fall under 85 % (XPowersLib).
 const REG_DC_OVP_UVP: u8 = 0x23;
+/// REG 0x82: DCDC1's output, 1.5 V + 100 mV per step in bits 0-4.
+const REG_DCDC1_VOL: u8 = 0x82;
+const DCDC1_CODE_BITS: u8 = 0x1F;
+/// DCDC1 (`VDD_3V3`, the ESP32-S3) at 3.1 V, below the power-on 3.3 V whose over-voltage power-off
+/// cut CoreS3 boards (and 3.2 V cut one too). The SK6812 bars at 5 V then misread some of the data
+/// line's highs, so a renderer resends its frame rather than writing a static color once.
+const DCDC1_MV: u16 = 3100;
+const DCDC1_CODE: u8 = {
+    let code = (DCDC1_MV - 1500) / 100;
+    assert!(
+        code <= DCDC1_CODE_BITS as u16,
+        "DCDC1 above its 3.4 V range"
+    );
+    code as u8
+};
 const DC_UVP_POWER_OFF_BITS: u8 = 0x1F;
 /// REG 0x50: TS pin control; bit 4 makes TS an external input that leaves the charger alone.
 const REG_TS_PIN_CTRL: u8 = 0x50;
@@ -182,6 +197,7 @@ impl Axp2101Driver {
     /// The CoreS3's power path and charger as M5Unified sets them up
     /// (`Power_Class::begin`, `board_M5StackCoreS3`), the board vendor's reference:
     ///
+    /// - DCDC1 at 3.1 V instead of the vendor's 3.3 V ([`DCDC1_MV`]).
     /// - DCDC1-5 under-voltage power-off off, over-voltage power-off kept. Switching the
     ///   M-Bus 5 V draws an inrush that pulls a DCDC under 85 % for an instant on a weak
     ///   USB supply, and the PMIC latches the board off for it.
@@ -201,6 +217,20 @@ impl Axp2101Driver {
             protections & !DC_UVP_POWER_OFF_BITS,
         )
         .await?;
+        let dcdc1 = self.read_reg(REG_DCDC1_VOL).await?;
+        self.set_reg(
+            REG_DCDC1_VOL,
+            dcdc1,
+            (dcdc1 & !DCDC1_CODE_BITS) | DCDC1_CODE,
+        )
+        .await?;
+        let set = self.read_reg(REG_DCDC1_VOL).await? & DCDC1_CODE_BITS;
+        info!(
+            "AXP2101 DCDC1 (VDD_3V3) at {} mV (reg 0x{:02x} = 0x{:02x})",
+            1500 + 100 * u16::from(set),
+            REG_DCDC1_VOL,
+            set
+        );
         let charge = self.read_reg(REG_CHARGE_VOLTAGE).await?;
         self.set_reg(REG_CHARGE_VOLTAGE, charge, CHARGE_VOLTAGE_4V2)
             .await?;
