@@ -65,6 +65,33 @@ const DCDC1_CODE: u8 = {
     code as u8
 };
 const DC_UVP_POWER_OFF_BITS: u8 = 0x1F;
+/// REG 0x16: the VBUS input current limit, bits 0-2: 100, 500, 900, 1000, 1500, 2000 mA.
+const REG_INPUT_CURRENT_LIMIT: u8 = 0x16;
+const INPUT_CURRENT_LIMIT_BITS: u8 = 0x07;
+const INPUT_CURRENT_LIMIT_MA: [u16; 6] = [100, 500, 900, 1000, 1500, 2000];
+/// REG 0x01 bits 0-2: the charger's state; 0b100 is charge done.
+const REG_CHARGE_STATUS: u8 = 0x01;
+const CHARGE_STATE_BITS: u8 = 0x07;
+const CHARGE_DONE: u8 = 0b100;
+
+/// A VBUS input current limit the AXP2101 offers (REG 0x16). Past it the battery supplies
+/// the system (supplement mode), so a limit under the system's draw runs it from the cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputCurrentLimit {
+    Ma100 = 0,
+    Ma500 = 1,
+    Ma900 = 2,
+    Ma1000 = 3,
+    Ma1500 = 4,
+    Ma2000 = 5,
+}
+
+impl InputCurrentLimit {
+    #[must_use]
+    pub const fn milliamps(self) -> u16 {
+        INPUT_CURRENT_LIMIT_MA[self as usize]
+    }
+}
 /// REG 0x50: TS pin control; bit 4 makes TS an external input that leaves the charger alone.
 const REG_TS_PIN_CTRL: u8 = 0x50;
 const TS_EXTERNAL_INPUT_BIT: u8 = 0x10;
@@ -255,6 +282,25 @@ impl Axp2101Driver {
             self.write_reg(reg, new).await?;
         }
         Ok(())
+    }
+
+    /// Set the VBUS input current limit; a change is logged with the value it replaced.
+    pub async fn set_input_current_limit(
+        &mut self,
+        limit: InputCurrentLimit,
+    ) -> Result<(), Axp2101Error> {
+        let old = self.read_reg(REG_INPUT_CURRENT_LIMIT).await?;
+        self.set_reg(
+            REG_INPUT_CURRENT_LIMIT,
+            old,
+            (old & !INPUT_CURRENT_LIMIT_BITS) | limit as u8,
+        )
+        .await
+    }
+
+    /// Whether the charger has finished charging the cell.
+    pub async fn charge_done(&mut self) -> Result<bool, Axp2101Error> {
+        Ok(self.read_reg(REG_CHARGE_STATUS).await? & CHARGE_STATE_BITS == CHARGE_DONE)
     }
 
     /// Returns true if VBUS (USB power) is present.
