@@ -20,7 +20,7 @@
 //!
 //! | AXP2101 out | Net           | Spec        | Powers                                  |
 //! |-------------|---------------|-------------|-----------------------------------------|
-//! | DCDC1       | `VDD_3V3`     | 3.2 V / 2 A | **Core VDD** — ESP32-S3, **AW9523B**, **FT6336U touch**, LCD logic |
+//! | DCDC1       | `VDD_3V3`     | 3.1 V / 2 A | **Core VDD** — ESP32-S3, **AW9523B**, **FT6336U touch**, LCD logic |
 //! | DCDC3       | `VCC_3V3`     | 3.3 V / 2 A | Peripherals VDD                         |
 //! | DLDO1       | `VCC_BL`      | 3.3 V       | LCD **backlight** (see [`BACKLIGHT_MV`]) |
 //! | ALDO1       | `VDD_1V8`     | 1.8 V/300 mA| AW88298 PA DVDD                         |
