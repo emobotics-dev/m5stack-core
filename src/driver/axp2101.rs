@@ -52,9 +52,9 @@ const REG_DC_OVP_UVP: u8 = 0x23;
 /// REG 0x82: DCDC1's output, 1.5 V + 100 mV per step in bits 0-4.
 const REG_DCDC1_VOL: u8 = 0x82;
 const DCDC1_CODE_BITS: u8 = 0x1F;
-/// DCDC1 (`VDD_3V3`, the ESP32-S3) at 3.1 V: at the power-on 3.3 V the PMIC's over-voltage
-/// power-off (120 % of the setting) cut a CoreS3 again and again; 3.1 V moves that trip to 3.72 V.
-const DCDC1_MV: u16 = 3100;
+/// DCDC1 (`VDD_3V3`, the ESP32-S3) at 3.2 V, below the power-on 3.3 V whose over-voltage power-off
+/// cut CoreS3 boards. Not 3.1 V: the SK6812 bars at 5 V then misread the data line's highs.
+const DCDC1_MV: u16 = 3200;
 const DCDC1_CODE: u8 = {
     let code = (DCDC1_MV - 1500) / 100;
     assert!(
@@ -196,7 +196,7 @@ impl Axp2101Driver {
     /// The CoreS3's power path and charger as M5Unified sets them up
     /// (`Power_Class::begin`, `board_M5StackCoreS3`), the board vendor's reference:
     ///
-    /// - DCDC1 at 3.1 V instead of the vendor's 3.3 V ([`DCDC1_MV`]).
+    /// - DCDC1 at 3.2 V instead of the vendor's 3.3 V ([`DCDC1_MV`]).
     /// - DCDC1-5 under-voltage power-off off, over-voltage power-off kept. Switching the
     ///   M-Bus 5 V draws an inrush that pulls a DCDC under 85 % for an instant on a weak
     ///   USB supply, and the PMIC latches the board off for it.
