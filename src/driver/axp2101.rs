@@ -69,9 +69,10 @@ const DC_UVP_POWER_OFF_BITS: u8 = 0x1F;
 const REG_INPUT_CURRENT_LIMIT: u8 = 0x16;
 const INPUT_CURRENT_LIMIT_BITS: u8 = 0x07;
 const INPUT_CURRENT_LIMIT_MA: [u16; 6] = [100, 500, 900, 1000, 1500, 2000];
-/// 500 mA, not the power-on 1500 mA: past it the battery supplies the system (supplement mode),
+/// 100 mA, not the power-on 1500 mA: past it the battery supplies the system (supplement mode),
 /// so on USB with a full cell VSYS is held near the battery instead of left to the input path.
-const INPUT_CURRENT_LIMIT_500MA: u8 = 0b001;
+/// 500 mA was tried first and is above an idle CoreS3's draw, so it changed nothing.
+const INPUT_CURRENT_LIMIT_CODE: u8 = 0b000;
 /// REG 0x50: TS pin control; bit 4 makes TS an external input that leaves the charger alone.
 const REG_TS_PIN_CTRL: u8 = 0x50;
 const TS_EXTERNAL_INPUT_BIT: u8 = 0x10;
@@ -205,7 +206,7 @@ impl Axp2101Driver {
     /// (`Power_Class::begin`, `board_M5StackCoreS3`), the board vendor's reference:
     ///
     /// - DCDC1 at 3.1 V instead of the vendor's 3.3 V ([`DCDC1_MV`]).
-    /// - The VBUS input current limit at 500 mA instead of 1500 mA ([`INPUT_CURRENT_LIMIT_500MA`]).
+    /// - The VBUS input current limit at 100 mA instead of 1500 mA ([`INPUT_CURRENT_LIMIT_CODE`]).
     /// - DCDC1-5 under-voltage power-off off, over-voltage power-off kept. Switching the
     ///   M-Bus 5 V draws an inrush that pulls a DCDC under 85 % for an instant on a weak
     ///   USB supply, and the PMIC latches the board off for it.
@@ -243,7 +244,7 @@ impl Axp2101Driver {
         self.set_reg(
             REG_INPUT_CURRENT_LIMIT,
             limit,
-            (limit & !INPUT_CURRENT_LIMIT_BITS) | INPUT_CURRENT_LIMIT_500MA,
+            (limit & !INPUT_CURRENT_LIMIT_BITS) | INPUT_CURRENT_LIMIT_CODE,
         )
         .await?;
         let code = self.read_reg(REG_INPUT_CURRENT_LIMIT).await? & INPUT_CURRENT_LIMIT_BITS;
