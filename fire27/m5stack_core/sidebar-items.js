@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"macro":[["init_heap_sized",1],["must_spawn",1]],"mod":["board","driver","io","mem","stack"]};

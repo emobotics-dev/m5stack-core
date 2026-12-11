@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["HEADER_CAP","LINE_CAP","TRUNC_MARK"],"fn":["format_into","header"]};

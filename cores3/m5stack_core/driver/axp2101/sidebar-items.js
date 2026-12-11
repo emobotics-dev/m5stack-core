@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Axp2101Error","InputCurrentLimit"],"struct":["Axp2101Driver"]};

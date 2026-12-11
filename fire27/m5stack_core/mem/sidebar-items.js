@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["HeapProfile","PsramSplitError"],"fn":["assert_dma_capable","dma_buffer","external_free","init_heap","internal_free","internal_high_water","psram_box","psram_map","psram_split","psram_vec","sample"],"struct":["AnyMemory","ExternalMemory","InternalMemory","PsramSplit"],"trait":["PsramSafe"]};
