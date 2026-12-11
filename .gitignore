@@ -1,14 +1,8 @@
 /target/
 /examples/*/target/
-/m5stack-core-hil/target/
 # …and the build helper's: excluded from the workspace (it is host-only), so
 # it no longer shares the root target dir.
-/m5stack-core-build/target/
 Cargo.lock
-# …except the HIL harness's. It is a host *binary* with real dependencies, and
-# its own workspace, so a committed lock is what makes two people's runs — and
-# CI's — the same build. The library's lock stays ignored, as a library's should.
-!/m5stack-core-hil/Cargo.lock
 /work/
 # …and any nested one: the harness runs with its own crate as cwd, so a
 # relative capture path can land outside the root work/ dir.

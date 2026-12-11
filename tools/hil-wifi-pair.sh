@@ -50,19 +50,19 @@ done
 
 # ── Observe both at once ─────────────────────────────────────────────────────
 # Concurrently, because each assertion depends on the other board being alive at
-# the same moment. Both reset into a fresh boot (`DEMO_ENSURE=0`); the station's
+# the same moment. Both reset into a fresh boot (`DEMO_WRITE=0`); the station's
 # runner retries association on its own, so the AP being a second late is fine.
 echo "=== wifi-pair: running both boards for ${SECS}s ==="
 ap_log="$root/work/hil/wifi-pair-$AP_BOARD.log"
 sta_log="$root/work/hil/wifi-pair-$STA_BOARD.log"
 mkdir -p "$root/work/hil"
 
-PANEL_VIDEO=0 DEMO_ENSURE=0 DEMO_FEATURES="ex-$AP_BOARD,$FEATURES" \
+PANEL_VIDEO=0 DEMO_WRITE=0 DEMO_FEATURES="ex-$AP_BOARD,$FEATURES" \
     "$root/tools/demo-run.sh" "$AP_BOARD" wifi_pair "$SECS" --until "$AP_UNTIL" \
     >"$ap_log" 2>&1 &
 ap_pid=$!
 
-PANEL_VIDEO=0 DEMO_ENSURE=0 DEMO_FEATURES="ex-$STA_BOARD,$FEATURES" \
+PANEL_VIDEO=0 DEMO_WRITE=0 DEMO_FEATURES="ex-$STA_BOARD,$FEATURES" \
     "$root/tools/demo-run.sh" "$STA_BOARD" wifi_pair "$SECS" --until "$STA_UNTIL" \
     >"$sta_log" 2>&1 &
 sta_pid=$!

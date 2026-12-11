@@ -33,7 +33,7 @@ use esp_hal::dma::{DmaRxBuf, DmaTxBuf, aligned::DmaAlignedMut};
 use esp_hal::dma_buffers;
 use static_cell::make_static;
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# HIL rig configuration for `m5stack-hil`. Copy to `hil.toml` (gitignored) and
+# HIL rig configuration for `esp32-hil`. Copy to `hil.toml` (gitignored) and
 # edit for your bench:
 #
 #     cp hil.toml.example hil.toml
@@ -10,8 +10,8 @@
 # a rig rather than about the code — swapping hardware, or moving to a second
 # rig, is an edit to this file and to nothing else.
 #
-# Looked for in this order: $M5STACK_HIL_CONFIG, then `hil.toml` here or in any
-# parent directory, then ~/.config/m5stack-hil/hil.toml.
+# Looked for in this order: $ESP32_HIL_CONFIG, then `hil.toml` here or in any
+# parent directory, then ~/.config/esp32-hil/hil.toml.
 #
 # Unknown keys are an ERROR, not something skipped — a typo must fail the run
 # rather than silently leave a setting at its default.
@@ -26,11 +26,10 @@ default_rig = "bench"
 #     ls /dev/serial/by-id/
 mac = "1C:DB:D4:BA:83:38"
 
-# Optional. A substring the application prints BEFORE its identity line. Giving
-# one buys a real distinction: without it, "the board did not boot" and "this
-# image carries no identity" are indistinguishable, and the harness says so
-# rather than guessing which it was.
-# banner = "m5stack-core"
+# Optional, for an application that prints esp32-platform's identity line: a
+# substring it prints after that line. It tells "the board did not boot" from
+# "this image carries no identity". This repository's examples print none.
+# banner = "my-app"
 
 # How the board is restarted. A `mac` board defaults to "probe-rs" — the CoreS3's
 # USB-Serial-JTAG carries a real debug probe, and resetting through it does not
@@ -45,8 +44,8 @@ mac = "1C:DB:D4:BA:83:38"
 #                 On a board with a probe: recovery of a bricked board only.
 #   openocd       over JTAG through OpenOCD. Recovery of a bricked board only.
 #
-# On a `mac` board, espflash and openocd (here and for `flash` below) are
-# refused unless the run passes `--recover`.
+# On a `mac` board and on every esp32s3, espflash and openocd (here and for
+# `flash` below) are refused unless the run passes `--recover`.
 #
 # reset = "probe-rs"
 
@@ -65,8 +64,8 @@ mac = "1C:DB:D4:BA:83:38"
 # `flash_baud` is the rate an image is WRITTEN at, and defaults to 921600 —
 # espflash's own default is 115200, which turns a multi-megabyte write into
 # minutes and is paid on every iteration of a debug cycle. Lower it only for a
-# bridge that cannot keep up; the failure is loud, since `--ensure-image`
-# verifies the write by reading the board back.
+# bridge that cannot keep up; the failure is loud, since `--until` fails a run
+# whose board never printed its line.
 #
 # NOT the same key as `baud` above, which is the CONSOLE rate. Setting the
 # console to a write rate is how a working board once read back as pure
@@ -86,9 +85,12 @@ mac = "1C:DB:D4:BA:83:38"
 # CP2104, which produces a longer path ending `-if00-port0`. Find yours with:
 #     ls /dev/serial/by-id/
 #
+# A `port` board must name its `chip`: a path does not tell it.
+#
 # [rigs.bench.fire27]
 # port = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5864000922-if00"
 # id   = "fire27-5864000922"
+# chip = "esp32"
 #
 # Note the serial in that path is the ONLY thing separating this board from
 # another 1a86 device on the same bench. Copy it from `ls`, do not retype it.
@@ -100,26 +102,21 @@ mac = "1C:DB:D4:BA:83:38"
 # a "captured N lines" count means nothing on this board — the transcript is
 # still complete, it is simply not text until the application starts.
 #
-# Two consequences. A `banner` must be a line the APPLICATION prints, never a
-# bootloader one, since the latter is unreadable at this rate. And `banner` is
-# more useful here than on a CoreS3, not less: it separates "never reached the
-# application" from "this image carries no identity", which garbled noise
-# cannot.
+# So a `banner` must be a line the APPLICATION prints, never a bootloader one.
 #
-# The identity lands at ~0.000-0.001 s of uptime, against ~0.3 s on a CoreS3 —
-# UART0 is live immediately, where the CoreS3 pays USB enumeration first.
+# The first application line lands at ~0.000-0.001 s of uptime, against ~0.3 s
+# on a CoreS3: UART0 is live immediately, where the CoreS3 pays USB enumeration.
 # baud   = 1000000
-# banner = "m5stack-core"
 #
 # chip = "esp32" picks the ESP32 flash defaults, including flash_freq = "80mhz".
 # If a freshly written board does not come up, try "40mhz" — espflash's own
 # default, and the safe value for a part that cannot run at 80.
-# chip = "esp32"
+# flash_freq = "40mhz"
 #
 # Reset defaults to "serial-lines" for a `port` board: the harness pulses RTS
 # itself, on the port it is already holding, so the boot is captured from the
 # first byte. Verified on this bench, including the negative control — with the
-# pulse stubbed out the identity is never captured, so the reset is genuinely
+# pulse stubbed out the boot is never captured, so the reset is genuinely
 # the pulse and not the DTR edge a port open produces.
 #
 # If a board's auto-reset circuit does not respond, the symptom is "never

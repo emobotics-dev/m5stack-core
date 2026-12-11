@@ -50,7 +50,7 @@ use embedded_graphics::{
 use lcd_async::raw_framebuf::RawFrameBuf;
 use static_cell::make_static;
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Tiles across and down: 8 * 4 = 32, one per available neutral grey.
 const COLS: usize = 8;

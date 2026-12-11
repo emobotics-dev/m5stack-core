@@ -113,16 +113,17 @@ esp-hal family's 1.95; claiming lower is a promise the crate cannot keep.
 
 ## HIL (hardware-in-the-loop)
 
-**Use the harness — do not hand-roll a runner.** `m5stack-core-hil` (host crate,
-binary `m5stack-hil`) owns claiming a board, flashing it only when it is not
-already running the image, and capturing output without losing any. Wrappers and
+**Use the harness — do not hand-roll a runner.** `esp32-hil`, the host tool of
+[`esp32-platform`](https://github.com/emobotics-dev/esp32-platform), owns claiming a board, writing it, and capturing
+output without losing any. The examples print no identity (that is
+esp32-platform's), so a run writes them with `--write`. Wrappers and
 setup: [`tools/README.md`](tools/README.md). One-time: `cp hil.toml.example
-hil.toml`.
+hil.toml`. The harness is not part of this repository: install it from
+esp32-platform, and the wrappers find it on `PATH` or in `$ESP32_HIL`.
 
 ```sh
-tools/cores3-run.sh display 20            # build, ensure the image, capture
+tools/cores3-run.sh display 20            # build, write the image, capture
 tools/fire27-run.sh m5go 20               # the same, other board
-tools/hil.sh --board cores3 --read-identity
 tools/hil-smoke.sh                        # a curated set, both boards, asserted
 ```
 
@@ -143,12 +144,10 @@ emitted its own evidence, not because flashing returned 0.
 
 Two traps it encodes, both measured rather than reasoned:
 
-- **A case is two runs.** Asking for the identity costs the boot — the harness
-  resets, reads the identity, and only *then* opens the capture window, so a
-  boot-once line printed before that read is never inside it. A Fire27 is
-  talking at 0.0 s and loses `input caps:` every time; a CoreS3 hides it behind
-  ~1 s of USB enumeration. So: settle the image, then observe a clean boot with
-  `DEMO_ENSURE=0`.
+- **Nothing may stand between the reset and the capture.** A Fire27 talks at
+  0.0 s; an identity read placed there once cost it `input caps:` every time,
+  which a CoreS3 hid behind ~1 s of USB enumeration. `--write` resets with the
+  capture attached, so one run holds the whole boot.
 - **Green on one board is not evidence for the other.** The first version of
   that set passed 5/5 on CoreS3 and reported 3 false failures on Fire27, purely
   because of when each board starts talking.
@@ -158,8 +157,8 @@ the one-shot `[psram] RESULT: PASS` — and one only a working subsystem can
 emit. A line a dead board could still print is worse than no case.
 
 **The board lock is machine-wide and the kernel owns it.** A run `flock`s
-`/worktrees/m5stack-hil-locks/<board>.lock` (override with `--lock-dir` /
-`$M5STACK_HIL_LOCK_DIR`), so a claim is visible to *every* container on this
+`/worktrees/esp32-hil-locks/<board>.lock` (override with `--lock-dir` /
+`$ESP32_HIL_LOCK_DIR`), so a claim is visible to *every* container on this
 host — that shared path is the point, since the bench is shared. Being refused
 means another run genuinely holds the board: the message quotes its checkout and
 command line, and the answer is to wait or talk to whoever owns it. **Never `rm`
@@ -173,7 +172,7 @@ the `/dev/serial/by-id/...` path derived from it) is a fact about a rig, so
 swapping hardware or adding a second rig is a config edit and nothing else.
 
 Both boards are covered, and on both the harness **attaches before resetting**
-and never lets go of the port — that is what catches the identity line at
+and never lets go of the port — that is what catches the first lines at
 ~0.3 s. Only *how* the reset is delivered differs:
 
 - **CoreS3**: written and reset over **JTAG** with `probe-rs`, the probe named
@@ -185,12 +184,12 @@ and never lets go of the port — that is what catches the identity line at
   holds (`reset = "serial-lines"`, the default for a `port` board). Its
   USB-serial bridge is a separate chip from the ESP32 and does not reset with
   it, so nothing is released. Verified on the bench with a negative control:
-  stub the pulse and the identity is never captured, so the reset is the pulse
+  stub the pulse and the boot is never captured, so the reset is the pulse
   and not the DTR edge a port open produces.
 - **Fire27 console is UART0 @ 1 Mbaud**, not 115200. The ROM and bootloader
   still talk at 115200, so a boot capture is mostly unreadable bytes (~13 kB
   with three newlines) and a "captured N lines" count is meaningless there. A
-  `banner` must be an *application* line. The identity lands at ~0.000 s of
+  `banner` must be an *application* line. The first line lands at ~0.000 s of
   uptime against ~0.3 s on a CoreS3, which pays USB enumeration first.
 - The Fire27's `by-id` path is **stated, never derived**: this bench's is a
   1a86 (CH-series), other boards are CP2104, and only the serial distinguishes
@@ -233,9 +232,9 @@ and never lets go of the port — that is what catches the identity line at
   you find yourself editing a runner script to do a run, that script is wrong —
   the varying part belongs on the command line or in `hil.toml`.
 
-## Host tests: the host crates and the library's hardware-free modules
+## Host tests: the library's hardware-free modules
 
-CI's `host` and `miri` legs run `m5stack-core-build`, `m5stack-core-hil` and the
+CI's `host` and `miri` legs run the
 **library's hardware-free modules** (today `io::pps_plan`). The library builds on
 the host because every esp-* dependency (and the examples' dev-dependencies) is
 `[target.'cfg(target_os = "none")']`, and every chip module is gated on
@@ -252,19 +251,10 @@ cd /tmp && cargo +nightly miri test --lib --manifest-path <repo>/Cargo.toml
 
 Examples are `#![no_main]`, so they carry no harness.
 
-Run it the way CI does, **from outside the repo**. Miri builds its MIR-only
+Run Miri the way CI does, **from outside the repo**. Miri builds its MIR-only
 sysroot by running cargo in the current directory, so from inside it inherits
 `build-std` from `.cargo/config.toml`, stacks that on the sysroot's own `core`,
-and dies on `E0464` *"multiple candidates for `rmeta` dependency `core`"*:
-
-```sh
-cd /tmp && cargo +nightly miri test --manifest-path <repo>/m5stack-core-hil/Cargo.toml
-```
-
-`MIRIFLAGS=-Zmiri-disable-isolation` is required for the harness (a `flash` test
-opens a file); the build helper keeps the stricter default. Note what stays
-uncovered: the repo's only `unsafe` is `serial.rs`'s two ioctls, reachable solely
-through a real tty, so Miri executes none of it.
+and dies on `E0464` *"multiple candidates for `rmeta` dependency `core`"*.
 
 ## No probabilistic fixes (hardware bugs)
 
@@ -331,12 +321,6 @@ and self-hosts too; that's the precedent. See #36.)
   anything. Cargo also forbids optional dev-dependencies, so oxivgl/sdspi are
   built for any example target — which is why even a light example pays the
   LVGL C build once.
-- `m5stack-core-build/` — **host** build-script helper for the `identity`
-  feature (`emit_identity_env`). Workspace-**excluded** and carrying its own
-  `.cargo/config.toml` host-target pin, both because the root config pins an
-  Xtensa target and a member is built for it: as a member, every `cargo …
-  --workspace` from the root compiled it for the board and died on missing
-  `std`. Run its tests from inside the crate directory.
 
 ## Editor setup (rust-analyzer)
 

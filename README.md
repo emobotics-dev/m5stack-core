@@ -37,9 +37,7 @@ Exactly one board feature must be enabled. Orthogonal opt-ins:
 |---------|---------|----------|
 | `display` | `board::display` (ILI9342C bring-up) + `board::spi2` device construction | `lcd-async`, `embassy-embedded-hal` |
 | `buttons` | `io::buttons::Buttons` — debounced Fire27 front-panel driver | `async-button` |
-| `app-desc` | `app_desc!` + `app_elf_sha256()` — the esp-idf application descriptor (**implied by `heap`**) | `esp-bootloader-esp-idf` |
-| `identity` | enforced firmware build identity — `app_desc!()`'s version field becomes the consumer's git commit + dirty state (**implies `app-desc`**) | (via `app-desc`) |
-| `heap` | `mem::init_heap` — BSP owns the global heap (DRAM regions + HIL-proven per-board sizes) | `esp-alloc`, (`app-desc`) |
+| `heap` | `mem::init_heap` — BSP owns the global heap (DRAM regions + HIL-proven per-board sizes) | `esp-alloc`, `esp-bootloader-esp-idf` |
 | `psram` | external-PSRAM region + checked `psram_box`/`psram_vec` (**implies `heap`**) | (via `heap`) |
 | `console-serial` | the `io::console` serial transport (UART0 / USB-Serial-JTAG); **off** = R9 production backstop (no serial symbols, panic still breadcrumbs + resets) | — |
 | `panic-handler` | BSP-provided `#[panic_handler]` → `io::console::on_panic` (opt in, or supply your own) | — |
@@ -50,7 +48,7 @@ Exactly one board feature must be enabled. Orthogonal opt-ins:
 
 A binary built on this BSP can be a thin entry shell: `mem::init_heap` owns the
 heap, `io::console::install` owns logging + the panic breadcrumb, the
-`panic-handler` feature provides `#[panic_handler]`, `app_desc!` the descriptor,
+`panic-handler` feature provides `#[panic_handler]`,
 `board::run_app_core` the second core, and `io::input_caps()` the input model —
 so per-board boilerplate stays in the BSP, not the application.
 
@@ -364,135 +362,13 @@ documented:
 (enabled only when `psram` is on). No esp-hal Cargo feature is required — PSRAM
 itself is available under the already-enabled `unstable` feature.
 
-### Firmware identity (`app_desc!`)
+### Firmware identity
 
-`app_desc!()` (feature `app-desc`, implied by `heap`) emits the esp-idf
-application descriptor — a fixed, ELF-mapped struct (project name, version,
-build time, and `app_elf_sha256()`, the built image's own content hash). A
-host can read it straight off flash without booting the board, which is what
-makes a "skip the flash if this board already carries the intended image"
-workflow possible. Invoke it once, in the binary (not the BSP), so it captures
-the *application's* own metadata:
-
-```rust
-m5stack_core::app_desc!();
-```
-
-`project_name` is `CARGO_BIN_NAME`, not the package name: a package can have
-more than one `[[bin]]`, and only the per-binary compilation — where this
-macro expands — knows which one is being built. Whenever `app-desc` is on,
-`io::console::install` also logs the descriptor once, as the first
-BSP-emitted line, right after the transport comes up — before anything the
-application itself logs. Without `identity` (real capture, CoreS3 HIL):
-
-```
-[00000.324 INFO ] identity: display version=0.1.0 app_elf_sha256=62dfd06e294b
-```
-
-With `identity` on (real capture, CoreS3 HIL) — the git mark already carries
-the package and binary name, so they aren't repeated separately; the crate's
-`version=` is still shown, since the descriptor's own `version` field no
-longer holds it:
-
-```
-[00000.321 INFO ] identity: demos/display/b0e1958cea29+ version=0.1.0 app_elf_sha256=dd2d390028a3
-```
-
-(`markers::IDENTITY`, grep-able like `markers::PANIC`/`PREV_PANIC`.) This
-requires [`app_desc!`] to have been invoked somewhere in the binary — any
-consumer enabling `app-desc`/`heap` is expected to call it, matching the
-"thin entry shell" framing above; skipping it is a **link** error (undefined
-reference to `esp_app_desc`), not a missing log line.
-
-By default the version field is plain `CARGO_PKG_VERSION`. The **`identity`**
-feature (implies `app-desc`) makes it `<pkg>/<bin>/<features>/<hash><dirty>`
-instead (e.g. `demos/display/crypto-opt/0f63a4926303+`, or
-`demos/display/0f63a4926303+` with no features tag) — same call site, no
-application-code change — and turns "forgot to wire this up" into a compile
-error rather than a silent gap:
-
-1. Add [`m5stack-core-build`](m5stack-core-build) as a `[build-dependencies]` entry.
-2. Call it once from your own `build.rs`, with a short features tag (or `""`
-   for none — `m5stack-core-build` never inspects or guesses which of your
-   Cargo features matter, that's your call) and a commit-hash width (`12`
-   matches this repo's own choice; shorten it if that's the lever you need. The
-   width is honoured **exactly**, clamped to a floor of 4 — unlike `git
-   rev-parse --short`, which treats it as a minimum and lengthens an ambiguous
-   prefix, so a growing repository could have spent your 31-byte budget):
-   ```rust
-   fn main() {
-       m5stack_core_build::emit_identity_env("crypto-opt", 12);
-   }
-   ```
-3. Enable the `identity` feature. `app_desc!()`'s call site is unchanged, but
-   its expansion now requires `M5STACK_CORE_BUILD_MARK` (`<features>/<hash><dirty>`,
-   the commit hash abbreviated to whatever width you chose, plus a `+` if the
-   tree is dirty) — if step 1 or 2 was skipped, that's `env!()` failing to
-   compile *in your own crate*, pointing straight at the `app_desc!()` line,
-   not a silently-plain version field.
-
-`EspAppDesc::version` is a fixed 32-byte C string with **no reserved NUL
-terminator** — a 32-byte mark fills the whole array with no trailing zero,
-which isn't a valid C string and could send a host tool reading it (by
-scanning for NUL) past the struct entirely. 31 bytes is the true safe
-ceiling. Since the package and binary name are joined with the git mark only
-at the `app_desc!()` call site (a `build.rs` runs once per *package*, so it
-can never know which binary it's describing — that's why `m5stack-core-build`
-doesn't take or emit either name itself), that's also where the length is
-checked: `app_desc!()` emits a `const` assertion, so a combination that
-doesn't fit is a real compile error naming the exact 31-byte limit, not a
-silent truncation — which part to shorten is entirely your call, not
-something either crate decides for you. Every segment is a lever you control:
-the `features` tag, the commit-hash width (`emit_identity_env`'s second
-argument), and the package/binary prefix itself (`app_desc!`'s optional
-argument, below). Four segments plus a 12-char hash eats budget fast by
-default — a package/binary pair over ~17 bytes combined leaves no room for a
-features tag at all at that width; this is expected, not a bug, and there are
-three independent places to shorten, not one.
-
-Nothing here truncates or abbreviates a name automatically — an automatic
-scheme is a guess, and a wrong guess in an identity string is worse than no
-identity (the same reasoning behind not letting the BSP derive a commit
-itself). If your real package/binary names don't fit, **you** provide the
-short version: `app_desc!()` takes an optional string-literal prefix that
-replaces the automatic `CARGO_PKG_NAME`/`CARGO_BIN_NAME` join outright —
-
-```rust
-m5stack_core::app_desc!("oxichg/evcc-hl"); // instead of the default oxicharge-cores3/evcc-headless
-```
-
-— giving `oxichg/evcc-hl/0f63a4926303+`. `project_name` still reports the
-real `CARGO_BIN_NAME` regardless; only the mark's prefix is overridable, and
-only if you ask for it — the default (no argument) is unaffected.
-
-**For the harshest cases** — every byte matters and even a maximally-shortened
-prefix, features tag and 4-char hash floor still won't fit — the escape
-hatches compose into full control over every part of the mark, with the
-`const` assertion still catching overflow regardless: skip `m5stack-core-build`
-entirely and
-set `M5STACK_CORE_BUILD_MARK` yourself (any content, computed however you
-like — this was already true, `m5stack-core-build` is a convenience, not the
-only way to set that env var), and pair it with an explicit `app_desc!()`
-prefix:
-
-```rust
-// build.rs — bypass emit_identity_env, compute the mark however you want
-println!("cargo:rustc-env=M5STACK_CORE_BUILD_MARK={my_computed_mark}");
-```
-```rust
-// application code
-m5stack_core::app_desc!("my-short-prefix"); // → my-short-prefix/<my_computed_mark>
-```
-
-There's no third mechanism here — this is the same two levers (the macro's
-prefix argument, the env var's content) already described above, just used
-together instead of relying on `m5stack-core-build` for the second one.
-
-BSP owns the mechanism (reading the descriptor back, enforcing the wiring,
-joining in `CARGO_PKG_NAME`/`CARGO_BIN_NAME` unless overridden); the
-consumer's own `build.rs` owns the content — `m5stack-core` never inspects
-its own git tree, only `m5stack-core-build` does, and only against the
-*calling* crate's directory.
+An application's descriptor and the identity line it names itself by are
+[`esp32-platform`](https://github.com/emobotics-dev/esp32-platform)'s
+(`esp32_platform::app_desc!`, `esp32_platform::identity`): they know the chip,
+not the board. This BSP's examples carry a plain esp-idf descriptor
+(`esp_bootloader_esp_idf::esp_app_desc!()`) and print no identity.
 
 ### Serial console (`io::console`)
 
@@ -641,7 +517,7 @@ Notes on building:
   `console-serial` + `panic-handler` features) on both boards — Fire27 over
   **UART0 @ 1 Mbaud**, CoreS3 over the **probe-free USB-Serial-JTAG CDC**. No
   `esp-println`/`esp-backtrace`/RTT; the bins carry no panic boilerplate (the BSP
-  provides `#[panic_handler]` + `app_desc!`). A panic is recoverable across reset
+  provides `#[panic_handler]`). A panic is recoverable across reset
   via the RTC breadcrumb (logged once at next boot as `[bc] previous panic`).
 - **The sensor/peripheral demos all render through one `common::draw_panel`**
   (a cyan board/title header + body lines) so they look alike, and each shows
@@ -713,29 +589,28 @@ Notes:
   `libclang` for `bindgen` (with `BINDGEN_EXTRA_CLANG_ARGS` pointing at the
   newlib sysroot) — all provided by the devcontainer.
 
-## Hardware-in-the-loop (`m5stack-core-hil`)
+## Hardware-in-the-loop (`esp32-hil`)
 
-A **host-side** companion crate in this repo (binary `m5stack-hil`) for driving a
+The **host-side** harness of
+[`esp32-platform`](https://github.com/emobotics-dev/esp32-platform), for driving a
 board from a workstation or CI: claim it, put the right image on it, capture what
 it says, and — optionally — judge the result. It is not part of the published
-BSP and no firmware depends on it.
+BSP and no firmware depends on it. Install it from esp32-platform: the wrappers
+here find it on `PATH`, or where `$ESP32_HIL` says.
 
 ```sh
 cp hil.toml.example hil.toml              # once: name your boards
-tools/cores3-run.sh display 20            # build, ensure the image, capture 20 s
+tools/cores3-run.sh display 20            # build, write the image, capture 20 s
 tools/fire27-run.sh m5go 20               # …the same, for the other board
-tools/hil.sh --board cores3 --read-identity
 ```
 
 What it is for, and what each piece buys:
 
-- **`--ensure-image <ELF>`** — reset the board, read the identity it prints at
-  boot, and write the image *only* if it differs, then verify the write took.
-  This is the consumer side of the [`identity`](#firmware-identity-app_desc)
-  feature: the board answers with its own build mark and `app_elf_sha256`, so
-  the check reflects **what is on the chip** rather than what a stamp file
-  believes was flashed. Measured on this bench: ~6 s for a match against ~15 s
-  for a write.
+- **`--write <ELF>`** — write the example, then reset the board with the
+  capture attached, so its whole boot is in the transcript. The examples print
+  no identity, so every run writes; an application built on `esp32-platform`'s
+  identity uses `--ensure-image`, which writes only when the board runs
+  something else.
 - **Ownership and evidence** — the port is held by a value and released by
   `Drop` on every path including panic; a second claimant is refused *by name*
   rather than killed. The capture is append-only and streamed to disk as bytes
@@ -749,7 +624,7 @@ What it is for, and what each piece buys:
   which leaves the USB device enumerated; a Fire27, which has no probe, by
   pulsing the tty's `RTS` line from the harness itself. Handing the port to a
   reset *tool* would mean re-opening into a boot already under way, and losing
-  the identity line the reset exists to read.
+  the first lines the reset exists to capture.
 - **`report` / `gate` (optional)** — a parse contract and a pass/fail gate for
   consumers that want a *measured* run judged. Nothing else in the crate depends
   on them; what a run measures, and what counts as too slow, stay with the

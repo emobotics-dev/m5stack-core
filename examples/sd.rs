@@ -37,7 +37,7 @@ use static_cell::make_static;
 
 // Panic handler + log/console transport come from the BSP (the panic-handler +
 // console-serial features); the app descriptor is the one line the binary keeps.
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Bounded SD-init attempts — a dead/absent card must never hang the demo.
 /// Alternating card-read / panel-draw rounds before the mount. Long enough that

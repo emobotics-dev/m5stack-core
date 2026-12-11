@@ -61,7 +61,7 @@ use esp_hal::{
 };
 use m5stack_core::mem::{self, HeapProfile};
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 /// `p.DMA_CH0` — the only GDMA channel this probe uses, and the index the
 /// ISR reads back on the raw register path.
