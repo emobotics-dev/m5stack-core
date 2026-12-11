@@ -63,7 +63,7 @@ use oxivgl::flush_pipeline::{SemaphoreFlushSync, flush_frame_buffer, set_flush_s
 use oxivgl::view::Ui;
 use static_cell::make_static;
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 #[cfg(all(feature = "ex-ui-flush-thread", not(feature = "ex-ui-thread")))]
 compile_error!(

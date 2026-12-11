@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Build one demo binary for a board, make sure that board is running exactly
-# that image, and capture what it says.
+# Build one demo binary for a board, write it, and capture what it says.
 #
 #   tools/demo-run.sh cores3 display                      # 15 s capture
 #   tools/demo-run.sh fire27 onewire 30
@@ -13,8 +12,10 @@
 #
 # This replaces the flash-then-monitor dance that used to be retyped per run:
 # no `stty`, no background `cat` racing a reset, no `sleep` before it, and no
-# guessing whether the board is running the image just built. `--ensure-image`
-# resets, reads the board's identity, and writes only on a mismatch.
+# guessing whether the board is running the image just built. `--write` writes
+# it and resets the board with the capture attached, so the whole boot is in the
+# window. The examples print no identity, so nothing could prove an earlier
+# write current, and every run writes.
 #
 # Stability: the board is NAMED, never spelled out. `cores3`/`fire27` are looked
 # up in hil.toml, so a new MAC, a new port or a second rig is a config edit and
@@ -35,7 +36,7 @@
 #   HIL_RIG        rig name in hil.toml              (default: its default_rig)
 #   DEMO_FEATURES  cargo features for the example build (default: ex-<kind>)
 #   PANEL_VIDEO    0 to skip recording the panel     (default: record)
-#   DEMO_ENSURE    0 to skip --ensure-image          (default: ensure)
+#   DEMO_WRITE     0 to skip --write: reset + capture (default: write)
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -115,20 +116,10 @@ trap 'stop_video; exit 130' INT
 trap 'stop_video; exit 143' TERM
 trap stop_video EXIT
 
-# `DEMO_ENSURE=0` drops `--ensure-image`, leaving reset + capture.
-#
-# It exists because asking for the identity COSTS the boot: the harness resets,
-# reads the identity, and only then opens the capture window — so a line the
-# board printed before that read finished is never inside the window. On a
-# CoreS3 ~1 s of USB enumeration hides this; on a Fire27, which is talking at
-# 0.0 s, a boot-once line like `input caps:` is missed every time.
-#
-# So a run that must ASSERT a boot line is two runs: settle the image in the
-# default mode, then observe a clean boot in this one. `tools/hil-smoke.sh`
-# does exactly that. The harness resets unconditionally, so the capture here
-# always starts from a fresh boot.
-ENSURE=(--ensure-image "$root/target/$TARGET/release/examples/$BIN")
-[ "${DEMO_ENSURE:-1}" != "0" ] || ENSURE=()
+# `DEMO_WRITE=0` drops `--write` for a board already running the example: the
+# harness still resets it, so the capture starts from a fresh boot.
+WRITE=(--write "$root/target/$TARGET/release/examples/$BIN")
+[ "${DEMO_WRITE:-1}" != "0" ] || WRITE=()
 
 HIL=${ESP32_HIL:-esp32-hil}
 command -v "$HIL" >/dev/null || {
@@ -137,5 +128,5 @@ command -v "$HIL" >/dev/null || {
 }
 "$HIL" --out "$root/work/hil" \
     --board "$BOARD" ${HIL_RIG:+--rig "$HIL_RIG"} \
-    "${ENSURE[@]}" \
+    "${WRITE[@]}" \
     --capture "$SECS" "$@"

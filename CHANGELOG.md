@@ -17,6 +17,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ESP32-S3 only with `--recover`. A crate that used the library depends on
   `esp32-hil`, where `Board::cores3` is `Board::usb_jtag` and
   `FlashConfig::cores3`/`fire27` are `usb_jtag`/`esp32`.
+- **Firmware identity moved to `esp32-platform`**, which knows the chip and not the
+  board: the `app-desc` and `identity` features, `app_desc!`, `app_desc()`,
+  `app_elf_sha256()`, the boot identity line, `markers::IDENTITY` and the
+  `m5stack-core-build` crate are gone. An application takes
+  `esp32_platform::app_desc!`, `esp32_platform_build::emit_identity_env` and
+  `esp32_platform::identity::line()` instead, and prints the line itself. `heap`
+  still pulls `esp-bootloader-esp-idf`; the examples call its `esp_app_desc!()`,
+  print no identity, and `tools/` writes them with `esp32-hil --write`.
 
 ### Added
 

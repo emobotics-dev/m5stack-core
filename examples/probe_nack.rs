@@ -36,7 +36,7 @@ use m5stack_core::driver::radio::ble::BleRadio;
 use m5stack_core::driver::radio::wifi;
 use m5stack_core::io::shared_i2c::SharedI2cBus;
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 /// WiFi creds (build-time env) — the original #10 ran WiFi+BLE coex, so enable
 /// both for the faithful contention context.

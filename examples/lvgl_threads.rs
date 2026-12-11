@@ -50,7 +50,7 @@ use oxivgl::view::{NavAction, RenderConfig, Ui, View};
 use oxivgl::widgets::{Align, Arc, Label, Obj, WidgetError};
 use static_cell::{StaticCell, make_static};
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Frame-rate target. The stock 32 ms refresh period caps the rate at 31 fps
 /// *before* any render cost, so set it deliberately rather than inheriting it.

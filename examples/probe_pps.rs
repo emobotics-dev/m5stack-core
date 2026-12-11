@@ -19,7 +19,7 @@ mod common;
 use embassy_executor::Spawner;
 use m5stack_core::io::pps::{PpsReadings, PpsResources, PpsSetpoint, pps_loop};
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 fn on_read(r: &PpsReadings) {
     log::info!(

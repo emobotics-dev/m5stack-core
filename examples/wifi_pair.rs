@@ -37,7 +37,7 @@ use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use m5stack_core::driver::radio::wifi;
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 /// The pair's network. Fixed, not configurable: both halves must agree, and a
 /// build-time variable that only one board received is a silent no-association.

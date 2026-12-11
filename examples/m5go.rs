@@ -25,7 +25,7 @@ use static_cell::make_static;
 
 // Panic handler + log/console transport come from the BSP (the panic-handler +
 // console-serial features); the app descriptor is the one line the binary keeps.
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {

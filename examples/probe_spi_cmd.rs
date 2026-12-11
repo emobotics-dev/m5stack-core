@@ -67,7 +67,7 @@ use esp_hal::{
 };
 use m5stack_core::mem::{self, HeapProfile};
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Standard single-bit SPI on the two data lines — the mode every real device
 /// uses, and the one the reported bug bites in.

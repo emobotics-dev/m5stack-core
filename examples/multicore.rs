@@ -24,7 +24,7 @@ use esp_hal::interrupt::Priority;
 use esp_hal::system::Stack;
 use static_cell::make_static;
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Runs on the APP core (started by `run_app_core`).
 #[embassy_executor::task]

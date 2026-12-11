@@ -2,7 +2,6 @@
 /examples/*/target/
 # …and the build helper's: excluded from the workspace (it is host-only), so
 # it no longer shares the root target dir.
-/m5stack-core-build/target/
 Cargo.lock
 /work/
 # …and any nested one: the harness runs with its own crate as cwd, so a

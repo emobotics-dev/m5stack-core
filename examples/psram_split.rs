@@ -24,7 +24,7 @@ use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use m5stack_core::mem;
 
-m5stack_core::app_desc!();
+esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Private pool to carve — 512 KiB, the shape oxivgl#116 sizes LVGL's TLSF at.
 const RESERVE: usize = 512 * 1024;

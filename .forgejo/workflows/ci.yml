@@ -209,22 +209,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # The build helper is a HOST crate no board leg builds: it is in its own
-      # workspace, which `--workspace` does not reach.
-      #
-      # `working-directory`, NOT `--manifest-path` or `-p` from the root: cargo
-      # reads .cargo/config.toml from the CURRENT DIRECTORY, so from the root
-      # the Xtensa pin applies and a std crate dies with "can't find crate for
-      # `std`".
-      # `-D warnings` as RUSTFLAGS is safe here and NOT for the board legs: the
-      # env var replaces `target.<triple>.rustflags` wholesale, and the boards
-      # keep their linker args there.
-      - name: Test build helper (host)
-        working-directory: m5stack-core-build
-        env:
-          RUSTFLAGS: -D warnings
-        run: cargo test
-
       # The library's hardware-free modules (`io::pps_plan`). Every esp-*
       # dependency is target-only and every chip module is gated on
       # `target_os = "none"`, so a host build is just those. From the root, so
@@ -237,10 +221,6 @@ jobs:
       - name: Clippy BSP hardware-free modules (host)
         run: cargo clippy --lib --tests --target x86_64-unknown-linux-gnu --config 'unstable.build-std=["std"]' -- -D warnings
 
-      - name: Clippy build helper (host)
-        working-directory: m5stack-core-build
-        run: cargo clippy --all-targets -- -D warnings
-
   # ── formatting ──────────────────────────────────────────────────────────────
   fmt:
     name: rustfmt
@@ -250,13 +230,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Two invocations because there are two workspaces: the BSP, and the
-      # build helper that `--workspace` does not reach.
       - name: rustfmt (BSP + examples)
-        run: cargo fmt --check
-
-      - name: rustfmt (build helper)
-        working-directory: m5stack-core-build
         run: cargo fmt --check
 
   # ── miri ────────────────────────────────────────────────────────────────────
@@ -268,7 +242,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # The host crates plus the library's hardware-free modules. The rest of
+      # The library's hardware-free modules. The rest of
       # the library cannot be interpreted: esp-hal's `&*Self::PTR` on a
       # peripheral address is E0080 "dangling reference ... has no provenance"
       # — MMIO is not an allocation and cannot become one under Miri's model —
@@ -283,9 +257,6 @@ jobs:
       # tree no repo config applies — which is what is wanted, because nightly
       # ships a prebuilt host std and the build-std those crate configs exist to
       # provide is precisely what must not happen here.
-      - name: Miri (build helper)
-        run: cd /tmp && cargo +nightly miri test --manifest-path "$GITHUB_WORKSPACE/m5stack-core-build/Cargo.toml"
-
       - name: Miri (BSP hardware-free modules)
         run: cd /tmp && cargo +nightly miri test --lib --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
 

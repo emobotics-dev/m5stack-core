@@ -26,11 +26,10 @@ default_rig = "bench"
 #     ls /dev/serial/by-id/
 mac = "1C:DB:D4:BA:83:38"
 
-# Optional. A substring the application prints BEFORE its identity line. Giving
-# one buys a real distinction: without it, "the board did not boot" and "this
-# image carries no identity" are indistinguishable, and the harness says so
-# rather than guessing which it was.
-# banner = "m5stack-core"
+# Optional, for an application that prints esp32-platform's identity line: a
+# substring it prints after that line. It tells "the board did not boot" from
+# "this image carries no identity". This repository's examples print none.
+# banner = "my-app"
 
 # How the board is restarted. A `mac` board defaults to "probe-rs" — the CoreS3's
 # USB-Serial-JTAG carries a real debug probe, and resetting through it does not
@@ -65,8 +64,8 @@ mac = "1C:DB:D4:BA:83:38"
 # `flash_baud` is the rate an image is WRITTEN at, and defaults to 921600 —
 # espflash's own default is 115200, which turns a multi-megabyte write into
 # minutes and is paid on every iteration of a debug cycle. Lower it only for a
-# bridge that cannot keep up; the failure is loud, since `--ensure-image`
-# verifies the write by reading the board back.
+# bridge that cannot keep up; the failure is loud, since `--until` fails a run
+# whose board never printed its line.
 #
 # NOT the same key as `baud` above, which is the CONSOLE rate. Setting the
 # console to a write rate is how a working board once read back as pure
@@ -103,16 +102,11 @@ mac = "1C:DB:D4:BA:83:38"
 # a "captured N lines" count means nothing on this board — the transcript is
 # still complete, it is simply not text until the application starts.
 #
-# Two consequences. A `banner` must be a line the APPLICATION prints, never a
-# bootloader one, since the latter is unreadable at this rate. And `banner` is
-# more useful here than on a CoreS3, not less: it separates "never reached the
-# application" from "this image carries no identity", which garbled noise
-# cannot.
+# So a `banner` must be a line the APPLICATION prints, never a bootloader one.
 #
-# The identity lands at ~0.000-0.001 s of uptime, against ~0.3 s on a CoreS3 —
-# UART0 is live immediately, where the CoreS3 pays USB enumeration first.
+# The first application line lands at ~0.000-0.001 s of uptime, against ~0.3 s
+# on a CoreS3: UART0 is live immediately, where the CoreS3 pays USB enumeration.
 # baud   = 1000000
-# banner = "m5stack-core"
 #
 # chip = "esp32" picks the ESP32 flash defaults, including flash_freq = "80mhz".
 # If a freshly written board does not come up, try "40mhz" — espflash's own
@@ -122,7 +116,7 @@ mac = "1C:DB:D4:BA:83:38"
 # Reset defaults to "serial-lines" for a `port` board: the harness pulses RTS
 # itself, on the port it is already holding, so the boot is captured from the
 # first byte. Verified on this bench, including the negative control — with the
-# pulse stubbed out the identity is never captured, so the reset is genuinely
+# pulse stubbed out the boot is never captured, so the reset is genuinely
 # the pulse and not the DTR edge a port open produces.
 #
 # If a board's auto-reset circuit does not respond, the symptom is "never

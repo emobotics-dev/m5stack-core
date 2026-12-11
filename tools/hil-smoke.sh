@@ -101,27 +101,11 @@ if [ "$SET" = pair ]; then
     exec "$root/tools/hil-wifi-pair.sh"
 fi
 
-# One case = two runs, and the split is not incidental.
-#
-# Asking the harness for the identity costs the boot: it resets, reads the
-# identity, and only THEN opens the capture window, so a line printed before
-# that read finished is never inside it. A Fire27 is talking at 0.0 s and loses
-# `input caps:` every time; a CoreS3 hides the same bug behind ~1 s of USB
-# enumeration. Measured, not guessed — it is what made this set report 3 false
-# failures on Fire27 alone while passing all five on CoreS3.
-#
-# So: SETTLE the image (identity read, flashing if needed, no assertion), then
-# OBSERVE a clean boot with `DEMO_ENSURE=0`, where the harness's unconditional
-# reset puts the whole boot inside the window. The video is recorded around the
-# observing run, which is the one whose panel is worth watching.
+# One run per case: `--write` resets the board with the capture attached, so a
+# boot-once line such as `input caps:` is inside the window on both boards.
 run_case() {
     local board="$1" example="$2" secs="$3" features="$4" until="$5"
-
-    PANEL_VIDEO=0 DEMO_FEATURES="$features" \
-        "$root/tools/demo-run.sh" "$board" "$example" 1 >&2 || return 1
-
-    DEMO_ENSURE=0 DEMO_FEATURES="$features" \
-        "$root/tools/demo-run.sh" "$board" "$example" "$secs" --until "$until" >&2
+    DEMO_FEATURES="$features" "$root/tools/demo-run.sh" "$board" "$example" "$secs" --until "$until" >&2
 }
 
 pass=0

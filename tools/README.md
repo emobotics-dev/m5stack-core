@@ -27,8 +27,7 @@ this repository and nothing here installs it: install it from there. The
 wrappers below run `esp32-hil` from `PATH`, or the binary `$ESP32_HIL` names.
 
 ```sh
-esp32-hil --board cores3 --read-identity
-esp32-hil --board cores3 --ensure-image target/xtensa-esp32s3-none-elf/release/display
+esp32-hil --board cores3 --write target/xtensa-esp32s3-none-elf/release/examples/display --capture 20
 esp32-hil --board cores3 --capture 20 --until 'wifi: got ip'
 esp32-hil --help
 ```
@@ -36,7 +35,7 @@ esp32-hil --help
 It encodes *where the harness lives* and nothing about what it does, which is
 why a new harness flag never needs a change here.
 
-## `cores3-run.sh` / `fire27-run.sh` — build, ensure, capture
+## `cores3-run.sh` / `fire27-run.sh` — build, write, capture
 
 The everyday ones. Build a demo binary for a board, guarantee the board is
 running that exact image, and capture its output.
@@ -147,21 +146,13 @@ That is the whole design, and it is why the lines were chosen with care:
 A case whose line a *dead* board could still print is worse than no case. Apply
 that test before adding a row.
 
-### Why each case is two runs
+### One run per case
 
-Asking the harness for the identity **costs the boot**: it resets, reads the
-identity, and only *then* opens the capture window — so a line the board printed
-before that read finished is never inside the window.
-
-A CoreS3 hides this behind ~1 s of USB enumeration. A Fire27 is talking at
-0.0 s and loses `input caps:` every time. Measured, not deduced: the first
-version of this script ran one pass per case and reported **three false failures
-on Fire27** while passing all five of the same cases on CoreS3.
-
-So a case settles the image first (`--ensure-image`, flashing only on a
-mismatch), then observes a clean boot with `DEMO_ENSURE=0`, where the harness's
-unconditional reset puts the whole boot inside the window. The panel video is
-recorded around the observing run, which is the one worth watching.
+`--write` resets the board with the capture attached, so the whole boot is in
+the window, `input caps:` included, on a Fire27 that talks at 0.0 s as on a
+CoreS3 behind ~1 s of USB enumeration. An earlier version settled the image by
+reading its identity first, and that read cost the boot: three false failures
+on Fire27 while CoreS3 passed all five.
 
 The lesson generalises: **a green run on one board is not evidence for the
 other.** The boards differ in when they start talking, and that alone decides
@@ -242,11 +233,9 @@ there, both measured, both easy to trip over again:
 
 Everything below used to be retyped, or rewritten, per investigation:
 
-- **flash-then-monitor.** `--ensure-image` resets the board, reads the identity
-  it prints at boot, and writes the image *only* if it differs — then verifies
-  the write took. Measured on this bench: ~6 s for a match against ~15 s for a
-  write, and a write
-  that silently did not take is caught instead of measured.
+- **flash-then-monitor.** `--write` writes the image and resets the board with
+  the capture already attached; `--until` fails a run whose board never printed
+  the line, so a write that did not take is caught instead of measured.
 - **`stty` + a background `cat`.** The port is owned by a value and closed by
   `Drop` on every path including panic. An orphaned reader holding a tty — so
   the next run reports "Device or resource busy" and a live board looks dead —
@@ -255,7 +244,7 @@ Everything below used to be retyped, or rewritten, per investigation:
   instant the condition holds and, on expiry, say *which* condition failed and
   why.
 - **Racing a reader against the reset.** The CoreS3's USB-Serial-JTAG discards
-  output when nobody is reading, and the identity line goes out at ~0.3 s of
+  output when nobody is reading, and the first lines go out at ~0.3 s of
   uptime — so a runner that resets *then* attaches misses it every time
   (measured: 0 bytes captured from a board that was demonstrably printing). The
   harness never opens that window: it attaches **first** and holds the same fd
@@ -307,7 +296,7 @@ is exactly the scope a board lock needs). Failing those it falls back to
 nobody else can see looks identical to one that works.
 
 The lock is the first layer, not the only one. It says who *should* have the
-board; `--read-identity` says what is actually on it. A stray `cat` or an
+board. A stray `cat` or an
 `espflash` someone ran by hand takes no lock and so is invisible to it — that
 holder is caught by `serial`'s own `/proc` scan when the port is opened.
 
@@ -320,6 +309,5 @@ which tool wrote the image.
 
 It is also the first thing to change if a freshly written **Fire27** does not
 come up: `flash_freq = "40mhz"` in `hil.toml` is the safe value for a part that
-cannot run at 80. The failure is loud rather than quiet — `--ensure-image`
-verifies a write took by reading the board back, so a board that does not boot
-is reported instead of measured.
+cannot run at 80. The failure is loud rather than quiet: `--until` fails a run
+whose board never printed its line.
