@@ -323,6 +323,11 @@ path = "examples/probe_spi_cmd.rs"
 required-features = ["ex-probes"]
 
 [[example]]
+name = "probe_pmic_init"
+path = "examples/probe_pmic_init.rs"
+required-features = ["ex-probes", "ex-cores3"]
+
+[[example]]
 name = "probe_pps"
 path = "examples/probe_pps.rs"
 required-features = ["ex-probes"]
@@ -370,6 +375,8 @@ block-device-adapters = { git = "https://github.com/emobotics-dev/embedded-fatfs
 block-device-driver   = { git = "https://github.com/emobotics-dev/embedded-fatfs.git", rev = "5864dc2321037a6b687059a3c19d7ba3db5e57f9" }
 aligned               = "0.4.2"
 embedded-hal-async    = "1"
+# probe_pmic_init: esp-hal's persistent RTC memory takes these atomics, not core's.
+portable-atomic       = "1.15"
 # The examples' log backend and panic print: an application brings its own console.
 esp-println           = { version = "0.18", default-features = false, features = ["critical-section", "log-04", "timestamp"] }
 oxivgl               = { workspace = true }
