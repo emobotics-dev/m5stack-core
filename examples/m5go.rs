@@ -70,8 +70,11 @@ async fn main(_spawner: Spawner) {
                 // ~1/4 brightness — comfortable behind the frosted diffusers.
                 *px = Rgb::new(r >> 2, g >> 2, b >> 2);
             }
-            if let Err(e) = leds.write(&frame).await {
-                log::info!("SK6812 write failed: {:?}", e);
+            match leds.write(&frame).await {
+                // Each turn of the wheel (~16 s), so a run sees the lent frame reach the strip.
+                Ok(()) if led_step == 0 => log::info!("SK6812 frame written"),
+                Ok(()) => {}
+                Err(e) => log::info!("SK6812 write failed: {:?}", e),
             }
             led_step = led_step.wrapping_add(8);
         }
