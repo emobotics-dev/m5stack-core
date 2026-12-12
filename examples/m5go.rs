@@ -20,7 +20,8 @@ use crate::common::board::{self, NAME};
 use crate::common::helpers::{STRIP_BYTES, draw_panel, wheel};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
-use m5stack_core::driver::sk6812::{Rgb, Sk6812};
+use esp_hal::rmt::PulseCode;
+use m5stack_core::driver::sk6812::{MAX_LEDS, Rgb, Sk6812, codes_for};
 use static_cell::make_static;
 
 // Logging and the panic print come from `common` (esp-println); the app
@@ -41,7 +42,8 @@ async fn main(_spawner: Spawner) {
 
     // SK6812 LED bars on M-Bus pin 23 (board.sk6812 = GPIO15 / GPIO13).
     // Best-effort: if the bottom isn't attached, the writes go nowhere.
-    let mut leds = Sk6812::new(board.rmt, board.sk6812)
+    let frame = make_static!([PulseCode::end_marker(); codes_for(MAX_LEDS)]);
+    let mut leds = Sk6812::new(board.rmt, board.sk6812, frame)
         .inspect_err(|e| log::info!("SK6812 init failed: {:?}", e))
         .ok();
     let mut led_step: u8 = 0;

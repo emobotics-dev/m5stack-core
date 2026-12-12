@@ -136,19 +136,25 @@ pub const fn uniform_frame<const CODES: usize>(color: Rgb, leds: usize) -> [Puls
 /// name a size with `Sk6812Driver::<{ codes_for(10) }>`.
 pub type Sk6812 = Sk6812Driver<MAX_CODES>;
 
-/// `CODES` sizes the pulse buffer: pass [`codes_for`] with the strip length.
+/// `CODES` sizes the frame buffer the caller lends: pass [`codes_for`] with
+/// the strip length.
 ///
-/// It is a parameter because that buffer lives across the transmit `await`, so
-/// it sits in the caller's future — 24 codes per LED at 4 bytes each is 1.5 KiB
-/// for the default 16 LEDs, and a fire27's main-task stack region has about
-/// that much slack in total (its link assert is what found this). A board with
-/// ten LEDs should pay for ten: `Sk6812Driver::<{ codes_for(10) }>`.
+/// The buffer is lent, `'static`, rather than built in `write`: it lives across
+/// the transmit `await`, so in `write` it sat in the caller's future, and on
+/// its stack: 24 codes of 4 bytes per LED, 1.5 KiB for the default 16.
+///
+/// ```ignore
+/// static FRAME: StaticCell<[PulseCode; codes_for(10)]> = StaticCell::new();
+/// let frame = FRAME.init([PulseCode::end_marker(); codes_for(10)]);
+/// let leds = Sk6812Driver::new(rmt, pin, frame)?;
+/// ```
 ///
 /// It is the code count rather than the LED count because
 /// `generic_const_exprs` is unstable, so the buffer length cannot be computed
 /// from a generic.
 pub struct Sk6812Driver<const CODES: usize = MAX_CODES> {
     channel: Channel<'static, Async, Tx>,
+    frame: &'static mut [PulseCode; CODES],
 }
 
 impl<const CODES: usize> Sk6812Driver<CODES> {
@@ -159,11 +165,15 @@ impl<const CODES: usize> Sk6812Driver<CODES> {
     /// DS18B20 sensors, use [`Self::with_channel`] and
     /// [`crate::driver::ds18b20::Ds18b20Driver::with_channels`] with channels
     /// from [`crate::board::rmt::RmtChannels`].
-    pub fn new(rmt: RMT<'static>, pin: AnyPin<'static>) -> Result<Self, Sk6812Error> {
+    pub fn new(
+        rmt: RMT<'static>,
+        pin: AnyPin<'static>,
+        frame: &'static mut [PulseCode; CODES],
+    ) -> Result<Self, Sk6812Error> {
         let rmt = Rmt::new(rmt, Rate::from_mhz(80))
             .map_err(|_| Sk6812Error::Config)?
             .into_async();
-        Self::with_channel(rmt.channel0, pin, crate::board::rmt::ALL_TX_BLOCKS)
+        Self::with_channel(rmt.channel0, pin, crate::board::rmt::ALL_TX_BLOCKS, frame)
     }
 
     /// Drive `pin` as the LED data line using the given RMT TX channel, which
@@ -183,6 +193,7 @@ impl<const CODES: usize> Sk6812Driver<CODES> {
         tx: impl TxChannelCreator<'static, Async>,
         pin: AnyPin<'static>,
         blocks: u8,
+        frame: &'static mut [PulseCode; CODES],
     ) -> Result<Self, Sk6812Error> {
         let channel = tx
             .configure_tx(
@@ -194,42 +205,36 @@ impl<const CODES: usize> Sk6812Driver<CODES> {
             )
             .map_err(|_| Sk6812Error::Config)?
             .with_pin(pin);
-        Ok(Self { channel })
+        Ok(Self { channel, frame })
     }
 
-    /// Push a frame of colours to the strip (LED 0 first). Holds the line low
-    /// afterwards to latch. Errors if the frame needs more than `CODES` pulse
-    /// codes, i.e. more LEDs than this instance was sized for.
+    /// Push a frame of colours to the strip (LED 0 first), built in the lent
+    /// frame buffer. Holds the line low afterwards to latch. Errors if the frame
+    /// needs more than `CODES` pulse codes, i.e. more LEDs than this instance
+    /// was sized for.
     pub async fn write(&mut self, colors: &[Rgb]) -> Result<(), Sk6812Error> {
-        if codes_for(colors.len()) > CODES {
-            return Err(Sk6812Error::TooManyLeds);
-        }
         let one = PulseCode::new(Level::High, T1H, Level::Low, T1L);
         let zero = PulseCode::new(Level::High, T0H, Level::Low, T0L);
-
-        let mut buf: heapless::Vec<PulseCode, CODES> = heapless::Vec::new();
-        for c in colors {
-            // SK6812 wire order is G, R, B, MSB first.
-            for byte in [c.g, c.r, c.b] {
-                for bit in 0..8 {
-                    let code = if byte & (0x80 >> bit) != 0 { one } else { zero };
-                    // Buffer holds MAX_LEDS*24 + 2 and we checked the LED count.
-                    let _ = buf.push(code);
-                }
-            }
-        }
+        // SK6812 wire order is G, R, B, MSB first.
+        let bits = colors
+            .iter()
+            .flat_map(|c| [c.g, c.r, c.b])
+            .flat_map(|byte| {
+                (0..8).map(move |bit| if byte & (0x80 >> bit) != 0 { one } else { zero })
+            });
         // Trailing low pulse → reset/latch (≥ 80 µs), then the required end
         // marker (RMT errors with `EndMarkerMissing` without a final zero-length
         // code; the marker idles the line low, holding the latch).
-        let _ = buf.push(PulseCode::new(
-            Level::Low,
-            RESET_HALF,
-            Level::Low,
-            RESET_HALF,
-        ));
-        let _ = buf.push(PulseCode::end_marker());
-
-        self.channel.transmit(&buf).await?;
+        let latch = PulseCode::new(Level::Low, RESET_HALF, Level::Low, RESET_HALF);
+        let codes = bits.chain([latch, PulseCode::end_marker()]);
+        let frame = self
+            .frame
+            .get_mut(..codes_for(colors.len()))
+            .ok_or(Sk6812Error::TooManyLeds)?;
+        for (slot, code) in frame.iter_mut().zip(codes) {
+            *slot = code;
+        }
+        self.channel.transmit(frame).await?;
         Ok(())
     }
 

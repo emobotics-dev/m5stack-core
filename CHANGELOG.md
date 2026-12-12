@@ -32,8 +32,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at the PMIC's power-on 3.3 V, its over-voltage cut switched idle boards off.
   `board::cores3::configure_power_path` does the same for an image that skips `init`.
 
+### Changed
+
+- **`Sk6812Driver::new` and `with_channel` take the frame buffer**, a
+  `&'static mut [PulseCode; CODES]`. `write` built its frame on the stack and
+  held it across the transmit: 24 codes of 4 bytes per LED in the caller's
+  future. Lend one from a `StaticCell`, `[PulseCode::end_marker(); codes_for(n)]`.
+
 ### Fixed
 
+- **The display's writes no longer carry a transfer's future.** A panel write
+  went through `SpiDevice::transaction`, whose future holds room for every
+  operation kind, a DMA transfer's descriptors included. The display's device
+  is now `board::spi2::DisplaySpiDevice`, whose `write` drives the bus directly,
+  and `FairSpiDevice::write` passes it through: 464 B less in every future that
+  draws, `flush_frame_buffer` and `into_display_only` among them.
 - **`heap` builds without a radio feature.** Only esp-radio named esp-alloc's
   chip, so its build script failed.
 - **CoreS3: the card reads again after a panel draw, through `PreparedCard::into_inner`.**
