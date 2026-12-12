@@ -153,7 +153,7 @@ async fn main(_spawner: Spawner) {
         // With `finish_sd`, the >=74-clock pre-init already ran in the BSP; a
         // failed `sd.init()` is now the sole SD-absent signal (real-absent and
         // `ForceAbsent` both land here — one degrade path).
-        let mut sd = sdspi::SdSpi::<_, _, aligned::A1>::new(prepared.into_inner(), Delay);
+        let mut sd = sdspi::SdSpi::new(prepared.into_inner(), Delay);
         let mut init_ok = false;
         for attempt in 0..SD_RETRIES {
             if sd.init().await.is_ok() {
@@ -182,7 +182,11 @@ async fn main(_spawner: Spawner) {
             // sector 0, find the first FAT partition, and mount through a
             // `StreamSlice` windowed onto it. Cards formatted as a "superfloppy"
             // (FAT right at sector 0, no MBR) fall back to a whole-device slice.
-            let mut bs = block_device_adapters::BufStream::<_, 512>::new(sd);
+            let mut bs = block_device_adapters::BufStream::<_, 512>::new(
+                sd,
+                make_static!(aligned::Aligned([0u8; 512])),
+                make_static!(aligned::Aligned([0u8; 512])),
+            );
 
             // Sequencing the two devices tests the mutex, not the sharing.
             // Alternating is what exposes peripheral state leaking between them
