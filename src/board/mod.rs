@@ -14,8 +14,12 @@ pub type PmicError = crate::driver::axp2101::Axp2101Error;
 pub mod display;
 #[cfg(feature = "fire27")]
 pub mod fire27;
+#[cfg(feature = "cores3")]
+mod flash;
 #[cfg(feature = "fire27")]
 pub use fire27::usb_powered;
+#[cfg(feature = "cores3")]
+pub use flash::{FlashFetch, flash_fetch_mode};
 /// What [`usb_powered`] fails with on this board: its PMIC's error.
 #[cfg(feature = "fire27")]
 pub type PmicError = crate::driver::ip5306::Ip5306Error;
@@ -47,11 +51,16 @@ pub const SCREEN_W: u16 = 320;
 #[cfg(feature = "fire27")]
 pub const SCREEN_H: u16 = 240;
 
-/// Initialise esp-hal at max CPU clock. Heap setup stays with the app
-/// (sizing is application policy), as does painting the main stack: that is
+/// Initialise esp-hal at max CPU clock and, on the CoreS3, raise the flash to
+/// QIO whichever bootloader was written. Heap setup stays with the app (sizing
+/// is application policy), as does painting the main stack: that is
 /// `esp32_platform::stack::paint_main_stack`, called just before this.
 pub fn init() -> Peripherals {
-    esp_hal::init(esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()))
+    let p =
+        esp_hal::init(esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()));
+    #[cfg(feature = "cores3")]
+    flash::raise_to_qio();
+    p
 }
 
 /// Chip-level (board-independent) system resources: executor timers, software

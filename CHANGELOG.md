@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **The CoreS3 fetches from flash in QIO, whichever bootloader was written.**
+  `board::init` sets the flash chip's QE bit and switches the cache to QIO
+  through the ROM, as ESP-IDF's bootloader does; the bootloaders probe-rs and
+  espflash write leave it on DIO. `board::flash_fetch_mode()` reads back what
+  the cache runs at, and the `display` example prints it. The Fire27 is
+  unchanged: its ESP32 needs other cache calls, and no Fire27 is on the rig.
+
 ### Removed
 
 - **The HIL harness `m5stack-core-hil` (binary `m5stack-hil`) moved to
