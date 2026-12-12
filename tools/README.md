@@ -22,9 +22,11 @@ are an error, not something silently skipped.
 
 ## `esp32-hil` — the harness
 
-The harness is `esp32-hil`, a host tool of `esp32-platform`. It is not part of
-this repository and nothing here installs it: install it from there. The
-wrappers below run `esp32-hil` from `PATH`, or the binary `$ESP32_HIL` names.
+The harness is `esp32-hil`, a host tool of `esp32-platform`. The wrappers below
+install it themselves, at the esp32-platform rev `Cargo.toml` pins, into
+`work/hil-tool` (`tools/demo-run.sh --hil` prints its path), so the harness
+always matches the platform the examples build against. `$ESP32_HIL` names
+another binary instead, such as one built from an esp32-platform checkout.
 
 ```sh
 esp32-hil --board cores3 --write target/xtensa-esp32s3-none-elf/release/examples/display --capture 20
@@ -55,7 +57,7 @@ tools/fire27-run.sh onewire 30           # onewire is Fire27-only
 | `HIL_RIG` | the file's `default_rig` | rig name in `hil.toml` |
 | `DEMO_FEATURES` | the board kind | cargo features for the demo build |
 | `PANEL_VIDEO` | record | `0` to skip recording the panel |
-| `ESP32_HIL` | `esp32-hil` on `PATH` | the harness binary to run |
+| `ESP32_HIL` | `esp32-hil` at the pinned rev | the harness binary to run |
 
 Trailing arguments are forwarded to `esp32-hil` verbatim.
 

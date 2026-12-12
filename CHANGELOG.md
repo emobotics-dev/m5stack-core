@@ -49,6 +49,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   draws, `flush_frame_buffer` and `into_display_only` among them.
 - **`heap` builds without a radio feature.** Only esp-radio named esp-alloc's
   chip, so its build script failed.
+- **The run wrappers install `esp32-hil` themselves**, at the esp32-platform rev
+  `Cargo.toml` pins. Without one on `PATH` every smoke case failed as "never
+  printed"; a harness that cannot be installed now stops the set once.
 - **CoreS3: the card reads again after a panel draw, through `PreparedCard::into_inner`.**
   A display transfer leaves GPIO35, MISO and DC in one pad, driven as DC. The
   card device from `into_inner` never handed it back, so every read after the

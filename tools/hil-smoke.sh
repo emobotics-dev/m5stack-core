@@ -101,6 +101,11 @@ if [ "$SET" = pair ]; then
     exec "$root/tools/hil-wifi-pair.sh"
 fi
 
+# Once for every case: a harness that cannot be had fails the set here, not as
+# one "never printed" per case.
+ESP32_HIL=$("$root/tools/demo-run.sh" --hil) || exit 1
+export ESP32_HIL
+
 # One run per case: `--write` resets the board with the capture attached, so a
 # boot-once line such as `input caps:` is inside the window on both boards.
 run_case() {

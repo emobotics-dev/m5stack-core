@@ -37,9 +37,41 @@
 #   DEMO_FEATURES  cargo features for the example build (default: ex-<kind>)
 #   PANEL_VIDEO    0 to skip recording the panel     (default: record)
 #   DEMO_WRITE     0 to skip --write: reset + capture (default: write)
+#   ESP32_HIL      the harness binary  (default: esp32-hil at the esp32-platform
+#                  rev Cargo.toml pins, installed into work/hil-tool)
+#
+#   tools/demo-run.sh --hil   # resolve the harness once and print its path
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# The harness that matches the platform this crate builds against, so a run
+# needs nothing installed beforehand. Installed from outside the repo: its
+# cargo config targets the boards, not the host.
+hil_path() {
+    if [ -n "${ESP32_HIL:-}" ]; then
+        echo "$ESP32_HIL"
+        return
+    fi
+    local rev channel
+    rev=$(sed -n 's/^esp32-platform *=.* rev = "\([0-9a-f]*\)".*/\1/p' "$root/Cargo.toml")
+    channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/rust-toolchain.toml")
+    if [ -z "$rev" ] || [ -z "$channel" ]; then
+        echo "$0: no esp32-platform rev in Cargo.toml or no channel in rust-toolchain.toml" >&2
+        return 1
+    fi
+    (cd / && cargo "+$channel" install -q --locked --git https://github.com/emobotics-dev/esp32-platform.git \
+        --rev "$rev" --root "$root/work/hil-tool" esp32-hil) >&2 || {
+        echo "$0: could not install esp32-hil at esp32-platform $rev" >&2
+        return 1
+    }
+    echo "$root/work/hil-tool/bin/esp32-hil"
+}
+
+if [ "${1:-}" = --hil ]; then
+    hil_path
+    exit
+fi
 
 KIND="${1:-}"
 BIN="${2:-}"
@@ -121,11 +153,7 @@ trap stop_video EXIT
 WRITE=(--write "$root/target/$TARGET/release/examples/$BIN")
 [ "${DEMO_WRITE:-1}" != "0" ] || WRITE=()
 
-HIL=${ESP32_HIL:-esp32-hil}
-command -v "$HIL" >/dev/null || {
-    echo "$0: no $HIL: install esp32-hil from esp32-platform, or point \$ESP32_HIL at it" >&2
-    exit 1
-}
+HIL=$(hil_path)
 "$HIL" --out "$root/work/hil" \
     --board "$BOARD" ${HIL_RIG:+--rig "$HIL_RIG"} \
     "${WRITE[@]}" \

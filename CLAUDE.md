@@ -114,8 +114,8 @@ else has drifted.
 output without losing any. The examples print no identity (that is
 esp32-platform's), so a run writes them with `--write`. Wrappers and
 setup: [`tools/README.md`](tools/README.md). One-time: `cp hil.toml.example
-hil.toml`. The harness is not part of this repository: install it from
-esp32-platform, and the wrappers find it on `PATH` or in `$ESP32_HIL`.
+hil.toml`. The wrappers install the harness themselves, at the esp32-platform
+rev `Cargo.toml` pins, into `work/hil-tool`; `$ESP32_HIL` overrides it.
 
 ```sh
 tools/cores3-run.sh display 20            # build, write the image, capture
