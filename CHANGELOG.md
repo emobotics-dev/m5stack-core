@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed
+
+- **What knows the chip and no board is esp32-platform's now**, so this crate no
+  longer carries its own copy. Take it from there instead:
+  - `mem::init_heap_sized!`, `psram_map`, `psram_split`, `PsramSafe`,
+    `psram_box`/`psram_vec`, `dma_buffer`, `assert_dma_capable`,
+    `internal_free`/`external_free` → `esp32_platform::mem`. The `psram` feature
+    is gone. `mem::init_heap(profile)` stays: the sizes are the board's.
+  - `board::run_app_core` → `esp32_platform::app_core` (the `multicore` feature is gone).
+  - `io::watchdog::watchdog_feed_loop` → `esp32_platform::watchdog::feed_loop`.
+  - `driver::aes::Aes128` → `esp32_platform::aes::Aes128`.
+  - `must_spawn!` → `esp32_platform::must_spawn!`.
+  - The build-time guards (PSRAM at opt-level 0, a linker that mislinks the
+    Wi-Fi blobs) run in esp32-platform's build script.
+- **The QIO raise was not released here:** an application on a CoreS3 calls
+  `esp32_platform::flash::raise_to_qio()` after `board::init`.
+
 ### Added
 
 - **`board::fire27::CONSOLE_BAUD`**: the rate the Fire27's console runs UART0 at,
@@ -14,12 +31,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   AXP2101 power path over a briefly borrowed I2C0, so headless images get it too:
   at the PMIC's power-on 3.3 V, its over-voltage cut switched idle boards off.
   `board::cores3::configure_power_path` does the same for an image that skips `init`.
-- **The CoreS3 fetches from flash in QIO, whichever bootloader was written.**
-  `board::init` sets the flash chip's QE bit and switches the cache to QIO
-  through the ROM, as ESP-IDF's bootloader does; the bootloaders probe-rs and
-  espflash write leave it on DIO. `board::flash_fetch_mode()` reads back what
-  the cache runs at, and the `display` example prints it. The Fire27 is
-  unchanged: its ESP32 needs other cache calls, and no Fire27 is on the rig.
 
 ### Fixed
 

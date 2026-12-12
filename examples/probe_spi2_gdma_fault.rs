@@ -144,6 +144,8 @@ fn dump_part1_diagnostics(tag: &str) {
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) {
     let p = board::init();
+    #[cfg(feature = "cores3")]
+    let _ = esp32_platform::flash::raise_to_qio();
 
     let tg0 = TimerGroup::new(p.TIMG0);
     mem::init_heap(HeapProfile::Default);

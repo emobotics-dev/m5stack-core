@@ -35,7 +35,7 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "ex-cores3")]
     log::info!(
         "flash fetch mode: {}",
-        m5stack_core::board::flash_fetch_mode().as_str()
+        esp32_platform::flash::fetch_mode().as_str()
     );
     log::info!("input caps: {:?}", board::input_caps());
 

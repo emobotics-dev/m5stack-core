@@ -171,6 +171,8 @@ fn probe(
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) {
     let p = board::init();
+    #[cfg(feature = "cores3")]
+    let _ = esp32_platform::flash::raise_to_qio();
 
     // Take only what the probe needs, rather than `Board::split` — the probe
     // uses no on-board peripheral (no display, no I2C), just three free pads.

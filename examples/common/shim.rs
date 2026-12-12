@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Per-board logger + heap setup, so the bins read identically. The examples log
-//! through esp-println on the board's console port and print their own panic:
-//! an application brings its own console (esp32-platform's), which a BSP's
-//! examples do not depend on.
+//! through esp-println on the board's console port and print their own panic,
+//! not through esp32-platform's console: its drain is a task on the main
+//! executor, which the probes block.
 
 use m5stack_core::mem;
 
@@ -59,7 +59,7 @@ pub use m5stack_core::mem::HeapProfile;
 /// esp-alloc DRAM regions and the per-board sizes (#35 C1). None of these demos
 /// put PSRAM in front of the global allocator — it never touches the plain
 /// `Vec`/`String` allocations they actually do (see #41); a bin that wants PSRAM
-/// calls `mem::psram_map` / `mem::psram_split` itself.
+/// calls `esp32_platform::mem::psram_map` / `psram_split` itself.
 pub fn boot_board(profile: HeapProfile) -> crate::common::board::Board {
     let p = crate::common::board::init();
     let board = crate::common::board::Board::split(p);

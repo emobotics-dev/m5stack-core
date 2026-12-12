@@ -52,5 +52,3 @@ pub mod serial_cmd;
 pub mod shared_i2c;
 #[cfg(target_os = "none")]
 pub mod touch_buttons;
-#[cfg(target_os = "none")]
-pub mod watchdog;

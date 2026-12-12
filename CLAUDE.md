@@ -84,7 +84,7 @@ must therefore resolve **entirely from crates.io** — no `git =` / `path =` dep
   `--target xtensa-esp32s3-none-elf`.
 - `cores3` also needs `--no-default-features` when the demos crate defaults to
   `fire27`. Toolchain: the `esp` channel (`rust-toolchain.toml`).
-- Example: `cargo build --release --features "cores3,display,psram" --target xtensa-esp32s3-none-elf`.
+- Example: `cargo build --release --features "cores3,display,heap" --target xtensa-esp32s3-none-elf`.
 
 ## Dependency policy
 
@@ -97,19 +97,15 @@ A hold must say *why*, inline, and the reason must be **verified rather than
 assumed** — attempt the bump and record what actually breaks. Re-verified
 2026-08-29 against the esp-hal **1.2** stack by doing exactly that; both
 still hold, and the third (`trouble-host`) was released by that bump and is gone
-from the table. Note the trap those passes exposed: `heap` is what gates
-`dep:allocator-api2`, so a `--features fire27` build never compiles it and
-"passes" without proving anything — bump-test it with `--features "fire27,psram"`:
+from the table. `allocator-api2` left with PSRAM for esp32-platform, which holds
+it at 0.3 for esp-alloc's sake. Bump-test with the features that compile a dep:
 
 | held | latest | what happens on bump |
 |---|---|---|
-| `allocator-api2` 0.3 | 0.4 | `E0277` at `src/mem.rs` — esp-alloc 0.11 still implements **0.3**'s `Allocator` for `Internal`/`ExternalMemory`; 0.4 is a different trait, and rustc says so outright: *"there are multiple different versions of crate `allocator_api2` in the dependency graph"* |
 | `fixed` 1.29 | 1.31 | resolution fails — 1.30+ needs `az ^1.3`, embedded-graphics 0.8.2 needs `az ~1.2.0` (a **normal** dep, and e-g is already latest) |
 
 `cargo update --workspace` locking 0 packages is the quick check that nothing
-else has drifted. MSRV is **1.96** — the first version with the generic
-`Atomic<T>` that `mem::PsramSafe`'s negative impl names. That is above the
-esp-hal family's 1.95; claiming lower is a promise the crate cannot keep.
+else has drifted.
 
 ## HIL (hardware-in-the-loop)
 
@@ -309,8 +305,8 @@ and self-hosts too; that's the precedent. See #36.)
 ## Layout
 
 - `src/board/` — per-board pin wiring + bring-up (`fire27`, `cores3`, `spi2`,
-  `display`). `src/io/` — buttons, watchdog, sensor loops. `src/mem/` —
-  global heap + PSRAM. `src/driver/` — onewire, radio, etc.
+  `display`). `src/io/` — buttons, sensor loops. `src/mem.rs` —
+  the global heap's per-board sizes. `src/driver/` — onewire, radio, etc.
 - `examples/` — cargo-native examples of *this* crate: `examples/<name>.rs` for
   single-file ones, `examples/<name>/main.rs` for multi-file. `examples/common/`
   has no `main.rs`, so cargo ignores it and it holds the shared framework, which
