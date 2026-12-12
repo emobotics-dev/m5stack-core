@@ -323,6 +323,11 @@ path = "examples/probe_spi_cmd.rs"
 required-features = ["ex-probes"]
 
 [[example]]
+name = "probe_panic"
+path = "examples/probe_panic.rs"
+required-features = ["ex-probes"]
+
+[[example]]
 name = "probe_pmic_init"
 path = "examples/probe_pmic_init.rs"
 required-features = ["ex-probes", "ex-cores3"]
