@@ -47,8 +47,8 @@ fn get_setpoint() -> PpsSetpoint {
 }
 
 #[esp_rtos::main]
-async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Default);
+async fn main(_spawner: Spawner) {
+    common::boot!(board, Default);
 
     let i2c = common::board::init_i2c_shared(board.i2c0);
 

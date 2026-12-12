@@ -46,8 +46,8 @@ use oxivgl::flush_pipeline::{SemaphoreFlushSync, set_flush_sync};
 use oxivgl::view::run_app_nav_keypad_events;
 use static_cell::make_static;
 
-// Panic handler + log/console transport come from the BSP (the panic-handler +
-// console-serial features); the app descriptor is the one line the binary keeps.
+// Logging and the panic print come from `common` (esp-println); the app
+// descriptor is the one line the binary keeps.
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Route an LVGL assertion (a failed `lv_malloc`, a NULL object, a corrupt style)
@@ -87,7 +87,7 @@ async fn heap_stats_task() {
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Lvgl);
+    common::boot!(board, Lvgl);
     log::info!("Embassy initialized");
 
     // Bring up the display (DMA bus, no SD) + the input. Fire27 = three buttons.

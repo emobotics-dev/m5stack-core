@@ -95,7 +95,7 @@ async fn heartbeat() {
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Coex);
+    common::boot!(board, Coex);
     log::info!(
         "nack_repro-irq: main (PRO thread-mode) core = {:?}",
         Cpu::current()

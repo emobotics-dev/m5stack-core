@@ -18,6 +18,10 @@ use crate::driver::ip5306::{IP5306_ADDR, Ip5306Driver, Ip5306Error};
 use crate::io::buttons::ButtonResources;
 use crate::io::shared_i2c::SharedI2cBus;
 
+/// The console's baud rate on UART0: the ROM and bootloader talk at 115200,
+/// the application at this.
+pub const CONSOLE_BAUD: u32 = 1_000_000;
+
 /// External M5-Bus pins the BSP does not claim for on-board functions. What
 /// hangs off them (1-Wire sensors, RPM pickups, ...) is application wiring.
 /// Not exhaustive — extend as needed.
@@ -45,9 +49,8 @@ pub struct Board {
     pub buttons: ButtonResources<'static>,
     pub bt: BT<'static>,
     pub wifi: WIFI<'static>,
-    /// UART0 — console + serial-cmd
-    /// ([`crate::io::serial_cmd::SerialCmdResources`] +
-    /// [`crate::io::console`]).
+    /// UART0 — the console, at [`CONSOLE_BAUD`] on `uart0_tx`/`uart0_rx`, and
+    /// serial-cmd ([`crate::io::serial_cmd::SerialCmdResources`]).
     pub uart0: UART0<'static>,
     /// UART0 RX pin (GPIO3).
     pub uart0_rx: AnyPin<'static>,

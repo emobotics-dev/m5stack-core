@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Multicore harness demo: `board::run_app_core` parks + starts the APP core on
 //! an esp-rtos InterruptExecutor and spawns a task there, while `main` keeps
-//! running on the PRO core. Both cores log over the BSP console, so a serial
+//! running on the PRO core. Both cores log to the console, so a serial
 //! monitor shows interleaved `[APP core]` / `[PRO core]` ticks — proof the
 //! second core is running independently (#35 C4).
 //!
@@ -38,8 +38,8 @@ async fn app_core_task() {
 }
 
 #[esp_rtos::main]
-async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Default);
+async fn main(_spawner: Spawner) {
+    common::boot!(board, Default);
 
     // Park + start the APP core on its own InterruptExecutor (SWI2) and spawn a
     // task there. The guard must outlive the program (dropping it stops the core).

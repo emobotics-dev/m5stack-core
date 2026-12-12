@@ -35,8 +35,8 @@ use esp_hal::{
 use m5stack_core::board::spi2::CardPresence;
 use static_cell::make_static;
 
-// Panic handler + log/console transport come from the BSP (the panic-handler +
-// console-serial features); the app descriptor is the one line the binary keeps.
+// Logging and the panic print come from `common` (esp-println); the app
+// descriptor is the one line the binary keeps.
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Bounded SD-init attempts — a dead/absent card must never hang the demo.
@@ -104,8 +104,8 @@ where
 }
 
 #[esp_rtos::main]
-async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Default);
+async fn main(_spawner: Spawner) {
+    common::boot!(board, Default);
 
     // CoreS3: reset/power the panel over I2C before the display init in finish().
     #[cfg(feature = "cores3")]
@@ -153,7 +153,7 @@ async fn main(spawner: Spawner) {
         // With `finish_sd`, the >=74-clock pre-init already ran in the BSP; a
         // failed `sd.init()` is now the sole SD-absent signal (real-absent and
         // `ForceAbsent` both land here — one degrade path).
-        let mut sd = sdspi::SdSpi::<_, _, aligned::A1>::new(prepared.into_inner(), Delay);
+        let mut sd = sdspi::SdSpi::new(prepared.into_inner(), Delay);
         let mut init_ok = false;
         for attempt in 0..SD_RETRIES {
             if sd.init().await.is_ok() {
@@ -182,7 +182,11 @@ async fn main(spawner: Spawner) {
             // sector 0, find the first FAT partition, and mount through a
             // `StreamSlice` windowed onto it. Cards formatted as a "superfloppy"
             // (FAT right at sector 0, no MBR) fall back to a whole-device slice.
-            let mut bs = block_device_adapters::BufStream::<_, 512>::new(sd);
+            let mut bs = block_device_adapters::BufStream::<_, 512>::new(
+                sd,
+                make_static!(aligned::Aligned([0u8; 512])),
+                make_static!(aligned::Aligned([0u8; 512])),
+            );
 
             // Sequencing the two devices tests the mutex, not the sharing.
             // Alternating is what exposes peripheral state leaking between them
@@ -224,7 +228,7 @@ async fn main(spawner: Spawner) {
             };
             // `StreamSlice::new` seeks the inner stream to `start`, which also
             // rewinds the position we moved while peeking sector 0.
-            // Per-step logs (the console timestamps each line) show where the time
+            // Per-step logs (esp-println timestamps each line) show where the time
             // goes — mount vs the optional free-space scan vs the root listing.
             log::info!("[sd] mounting FAT volume...");
             match block_device_adapters::StreamSlice::new(bs, start, end).await {

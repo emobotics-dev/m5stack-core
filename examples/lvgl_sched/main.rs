@@ -253,7 +253,7 @@ async fn main(spawner: Spawner) {
     // HeapProfile::Lvgl is enough here. Enabling LV_USE_OS is not: a software
     // draw unit allocates its own layer state and that 50 kB reclaimed-ROM pool
     // runs out (OOM at 51192 used, 8 free), so Default is needed for that.
-    common::boot!(spawner, board, Lvgl, idle_hook = metrics::idle_hook);
+    common::boot!(board, Lvgl, idle_hook = metrics::idle_hook);
 
     let (dma_rx, dma_tx) = common::ui::dma_bufs();
     #[cfg(feature = "fire27")]

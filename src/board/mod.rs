@@ -52,14 +52,19 @@ pub const SCREEN_W: u16 = 320;
 pub const SCREEN_H: u16 = 240;
 
 /// Initialise esp-hal at max CPU clock and, on the CoreS3, raise the flash to
-/// QIO whichever bootloader was written. Heap setup stays with the app (sizing
-/// is application policy), as does painting the main stack: that is
-/// `esp32_platform::stack::paint_main_stack`, called just before this.
+/// QIO whichever bootloader was written and set up the PMIC's power path (DCDC1
+/// at 3.1 V). Heap setup stays with the app (sizing is application policy), as
+/// does painting the main stack: that is `esp32_platform::stack::paint_main_stack`,
+/// called just before this.
 pub fn init() -> Peripherals {
-    let p =
+    #[cfg_attr(not(feature = "cores3"), allow(unused_mut))]
+    let mut p =
         esp_hal::init(esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()));
     #[cfg(feature = "cores3")]
-    flash::raise_to_qio();
+    {
+        flash::raise_to_qio();
+        cores3::configure_power_path(p.I2C0.reborrow(), p.GPIO12.reborrow(), p.GPIO11.reborrow());
+    }
     p
 }
 

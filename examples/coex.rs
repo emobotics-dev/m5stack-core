@@ -29,8 +29,8 @@ use m5stack_core::driver::radio::ble::BleRadio;
 use m5stack_core::driver::radio::wifi;
 use static_cell::make_static;
 
-// Panic handler + log/console transport come from the BSP (the panic-handler +
-// console-serial features); the app descriptor is the one line the binary keeps.
+// Logging and the panic print come from `common` (esp-println); the app
+// descriptor is the one line the binary keeps.
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// WiFi credentials, supplied at build time. When `WIFI_SSID` is unset WiFi is
@@ -40,7 +40,7 @@ const WIFI_PASSWORD: Option<&str> = option_env!("WIFI_PASSWORD");
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Coex);
+    common::boot!(board, Coex);
 
     // --- WiFi (STA + DHCP) ---
     let mut wifi_stack: Option<embassy_net::Stack<'static>> = None;

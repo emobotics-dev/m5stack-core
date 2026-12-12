@@ -37,7 +37,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Default);
+    common::boot!(board, Default);
 
     let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(512, 512);
     let dma_rx = DmaRxBuf::new(

@@ -37,24 +37,7 @@ pub const fn input_caps() -> InputCaps {
 #[cfg(target_os = "none")]
 pub mod buttons;
 #[cfg(target_os = "none")]
-pub mod console;
-/// Hardware-free, so it is tested on the host; its only user is `console`.
-#[cfg(any(target_os = "none", test))]
-pub mod console_flush;
-/// Hardware-free: builds and is tested on the host too.
-pub mod console_line;
-/// Hardware-free, so it is tested on the host; its only user is `console`, so
-/// a non-test host build has nothing to compile it for.
-#[cfg(any(target_os = "none", test))]
-pub mod console_ring;
-/// Hardware-free: the console's tap, tested on the host. Public because a
-/// consumer implements its trait; the slot is the console's own.
-#[cfg(any(all(target_os = "none", feature = "console-serial"), test))]
-pub mod console_tap;
-#[cfg(target_os = "none")]
 pub mod ow_temp;
-/// Hardware-free: builds and is tested on the host too.
-pub mod panic_crumb;
 /// Hardware-free: builds and is tested on the host too.
 pub mod pmic;
 #[cfg(target_os = "none")]

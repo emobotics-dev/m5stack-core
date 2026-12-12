@@ -42,7 +42,7 @@ use esp_hal::{
     dma::AhbGdmaChannel,
     gpio::AnyPin,
     i2c::master::{BusTimeout, Config as I2cConfig, I2c, SoftwareTimeout},
-    peripherals::{BT, PCNT0_UNIT1, Peripherals, RMT, USB_DEVICE, WIFI},
+    peripherals::{BT, GPIO11, GPIO12, I2C0, PCNT0_UNIT1, Peripherals, RMT, USB_DEVICE, WIFI},
     spi::master::AnySpi,
     time::Rate,
     timer::{AnyTimer, timg::TimerGroup},
@@ -53,11 +53,36 @@ use embassy_time::{Duration, Timer};
 use crate::board::spi2::Spi2Resources;
 use crate::board::{SoftwareInterrupts, SystemResources};
 use crate::driver::aw9523b::{Aw9523bDriver, Aw9523bError, Aw9523bResources};
-use crate::driver::axp2101::{Axp2101Driver, Axp2101Error, PowerReasons};
+use crate::driver::axp2101::{
+    Axp2101Driver, Axp2101Error, PowerReasons, configure_cores3_power_path_blocking,
+};
 use crate::io::shared_i2c::SharedI2cBus;
 
 /// AXP2101 PMIC I2C address on CoreS3.
 const AXP2101_ADDR: u8 = 0x34;
+
+/// The power path, DCDC1 at 3.1 V first among it: at the PMIC's power-on 3.3 V, its
+/// over-voltage cut has switched idle CoreS3s off. [`crate::board::init`] runs it; an image
+/// that skips `init` calls it first, on the PMIC's bus: I2C0, SDA GPIO12, SCL GPIO11.
+pub fn configure_power_path(i2c0: I2C0<'_>, sda: GPIO12<'_>, scl: GPIO11<'_>) {
+    let i2c = I2c::new(
+        i2c0,
+        I2cConfig::default().with_frequency(Rate::from_khz(400)),
+    );
+    let result = match i2c {
+        Ok(i2c) => {
+            let mut i2c = i2c.with_sda(sda).with_scl(scl);
+            configure_cores3_power_path_blocking(&mut i2c, AXP2101_ADDR)
+        }
+        Err(e) => {
+            error!("AXP2101 power-path setup: I2C0 config rejected: {:?}", e);
+            return;
+        }
+    };
+    if let Err(e) = result {
+        error!("AXP2101 power-path setup failed: {:?}", e);
+    }
+}
 /// Display backlight rail: AXP2101 DLDO1 @ 3.3 V.
 const BACKLIGHT_MV: u16 = 3300;
 
@@ -366,7 +391,7 @@ pub struct Board {
     pub i2c0: I2c<'static, Blocking>,
     pub bt: BT<'static>,
     pub wifi: WIFI<'static>,
-    /// USB-Serial-JTAG — console + serial-cmd
+    /// USB-Serial-JTAG — the console, and serial-cmd
     /// ([`crate::io::serial_cmd::SerialCmdResources`]).
     pub usb_device: USB_DEVICE<'static>,
     /// RMT — e.g. the 1-Wire driver ([`crate::io::ow_temp::OnewireResources`]).

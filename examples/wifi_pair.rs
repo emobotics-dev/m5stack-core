@@ -75,7 +75,7 @@ fn mac(m: [u8; 6]) -> alloc::string::String {
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Default);
+    common::boot!(board, Default);
 
     let radio = match wifi::Wifi::new(board.wifi) {
         Ok(radio) => radio,
