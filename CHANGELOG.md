@@ -34,6 +34,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`heap` builds without a radio feature.** Only esp-radio named esp-alloc's
+  chip, so its build script failed.
 - **CoreS3: the card reads again after a panel draw, through `PreparedCard::into_inner`.**
   A display transfer leaves GPIO35, MISO and DC in one pad, driven as DC. The
   card device from `into_inner` never handed it back, so every read after the
