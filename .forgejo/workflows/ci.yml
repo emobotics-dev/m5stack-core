@@ -130,6 +130,8 @@ jobs:
             --features "ex-fire27,ex-lvgl,ex-sd,ex-multicore"
           cargo build --release --example coex --no-default-features \
             --features "ex-fire27,ex-coex"
+          cargo build --release --example wifi_pair --no-default-features \
+            --features "ex-fire27,ex-wifi-pair"
           cargo build --release --example probe_spi_cmd --no-default-features \
             --features "ex-fire27,ex-probes"
           cargo build --release --example probe_pps --no-default-features \
@@ -140,6 +142,8 @@ jobs:
             --features "ex-fire27,ex-lvgl,ex-sd,ex-multicore" -- -D warnings
           cargo clippy --release --example coex --no-default-features \
             --features "ex-fire27,ex-coex" -- -D warnings
+          cargo clippy --release --example wifi_pair --no-default-features \
+            --features "ex-fire27,ex-wifi-pair" -- -D warnings
           cargo clippy --release --example probe_spi_cmd --no-default-features \
             --features "ex-fire27,ex-probes" -- -D warnings
           cargo clippy --release --example probe_pps --no-default-features \
@@ -186,6 +190,8 @@ jobs:
             --features "ex-cores3,ex-lvgl,ex-sd,ex-multicore" --target xtensa-esp32s3-none-elf
           cargo build --release --example coex --no-default-features \
             --features "ex-cores3,ex-coex" --target xtensa-esp32s3-none-elf
+          cargo build --release --example wifi_pair --no-default-features \
+            --features "ex-cores3,ex-wifi-pair" --target xtensa-esp32s3-none-elf
           cargo build --release --example probe_gdma_eof --no-default-features \
             --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf
           cargo build --release --example probe_pps --no-default-features \
@@ -196,6 +202,8 @@ jobs:
             --features "ex-cores3,ex-lvgl,ex-sd,ex-multicore" --target xtensa-esp32s3-none-elf -- -D warnings
           cargo clippy --release --example coex --no-default-features \
             --features "ex-cores3,ex-coex" --target xtensa-esp32s3-none-elf -- -D warnings
+          cargo clippy --release --example wifi_pair --no-default-features \
+            --features "ex-cores3,ex-wifi-pair" --target xtensa-esp32s3-none-elf -- -D warnings
           cargo clippy --release --example probe_gdma_eof --no-default-features \
             --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf -- -D warnings
           cargo clippy --release --example probe_pps --no-default-features \
