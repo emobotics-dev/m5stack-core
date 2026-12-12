@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **The CoreS3 fetches from flash in QIO, whichever bootloader was written.**
+  `board::init` sets the flash chip's QE bit and switches the cache to QIO
+  through the ROM, as ESP-IDF's bootloader does; the bootloaders probe-rs and
+  espflash write leave it on DIO. `board::flash_fetch_mode()` reads back what
+  the cache runs at, and the `display` example prints it. The Fire27 is
+  unchanged: its ESP32 needs other cache calls, and no Fire27 is on the rig.
+
+### Fixed
+
+- **CoreS3: the card reads again after a panel draw, through `PreparedCard::into_inner`.**
+  A display transfer leaves GPIO35, MISO and DC in one pad, driven as DC. The
+  card device from `into_inner` never handed it back, so every read after the
+  first draw timed out (the `sd` example: CMD17, no response). It now releases
+  the pad each time it takes the bus, as `acquire` already did.
+
 ### Removed
 
 - **The HIL harness `m5stack-core-hil` (binary `m5stack-hil`) moved to
@@ -25,6 +42,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `esp32_platform::identity::line()` instead, and prints the line itself. `heap`
   still pulls `esp-bootloader-esp-idf`; the examples call its `esp_app_desc!()`,
   print no identity, and `tools/` writes them with `esp32-hil --write`.
+- **`monitor`, `stack` and the heap high-water moved to `esp32-platform`**, which
+  carried no board in them: the `monitor`, `exec-trace` and `rtos-trace` features,
+  `monitor::*`, `stack::*`, `mem::sample` and `mem::internal_high_water` are gone.
+  An application enables `esp32-platform`'s `monitor` (and its trace features),
+  calls `esp32_platform::stack::paint_main_stack()` just before `board::init()`,
+  which no longer paints, and reads `esp32_platform::{monitor, heap}`. The build
+  variable `BSP_LATENCY_WARN_US` is now `ESP32_PLATFORM_LATENCY_WARN_US`.
 
 ### Added
 
