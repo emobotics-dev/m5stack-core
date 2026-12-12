@@ -196,6 +196,8 @@ jobs:
             --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf
           cargo build --release --example probe_pps --no-default-features \
             --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf
+          cargo build --release --example probe_pmic_init --no-default-features \
+            --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf
       - name: Clippy examples (cores3)
         run: |
           cargo clippy --release --examples --no-default-features \
@@ -207,6 +209,8 @@ jobs:
           cargo clippy --release --example probe_gdma_eof --no-default-features \
             --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf -- -D warnings
           cargo clippy --release --example probe_pps --no-default-features \
+            --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf -- -D warnings
+          cargo clippy --release --example probe_pmic_init --no-default-features \
             --features "ex-cores3,ex-probes" --target xtensa-esp32s3-none-elf -- -D warnings
 
   # ── host crates ─────────────────────────────────────────────────────────────

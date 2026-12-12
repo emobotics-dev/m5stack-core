@@ -5,11 +5,11 @@
 //! identically.
 
 use embassy_embedded_hal::shared_bus::asynch::spi::SpiDeviceWithConfig;
+use embassy_executor::Spawner;
 use embassy_sync::mutex::Mutex;
 use esp_hal::{
-    Async, Blocking,
+    Async,
     gpio::{Level, Output, OutputConfig},
-    i2c::master::I2c,
     spi::{
         Mode,
         master::{Config as SpiConfig, Spi},
@@ -57,13 +57,27 @@ type SharedSpi = Mutex<RawMutex, Spi<'static, Async>>;
 type DisplayDevice = SpiDeviceWithConfig<'static, RawMutex, Spi<'static, Async>, Output<'static>>;
 
 static SHARED_SPI: StaticCell<SharedSpi> = StaticCell::new();
+#[cfg(feature = "fire27")]
 static I2C_BUS: StaticCell<SharedI2cBus> = StaticCell::new();
 
+/// The board's internal I2C bus, as `Board::split` hands it out.
+#[cfg(feature = "fire27")]
+pub type I2c0 = esp_hal::i2c::master::I2c<'static, esp_hal::Blocking>;
+#[cfg(feature = "cores3")]
+pub type I2c0 = m5stack_core::board::cores3::SysI2c;
+
 /// Bring up the internal I2C bus (`into_async()` binds its IRQ to the calling
-/// core) and wrap it `'static`. Called once per board (by `init_display`, or by
-/// a bin that needs the bus for the CoreS3 panel reset before `finish`).
-pub fn init_i2c_shared(i2c0: I2c<'static, Blocking>) -> &'static SharedI2cBus {
-    I2C_BUS.init(SharedI2cBus::new(i2c0.into_async()))
+/// core) and wrap it `'static`; on the CoreS3 that also starts the PMIC's
+/// input-limit task. Called once per board (by `init_display`, or by a bin
+/// that needs the bus for the CoreS3 panel reset before `finish`).
+pub fn init_i2c_shared(i2c0: I2c0, spawner: Spawner) -> &'static SharedI2cBus {
+    #[cfg(feature = "fire27")]
+    return {
+        let _ = spawner;
+        I2C_BUS.init(SharedI2cBus::new(i2c0.into_async()))
+    };
+    #[cfg(feature = "cores3")]
+    return i2c0.start(spawner);
 }
 
 fn display_spi_config() -> SpiConfig {
@@ -90,9 +104,10 @@ static BACKLIGHT: StaticCell<Output<'static>> = StaticCell::new();
 #[cfg(feature = "fire27")]
 pub async fn init_display(
     spi2: Spi2Resources<'static>,
-    i2c0: I2c<'static, Blocking>,
+    i2c0: I2c0,
+    spawner: Spawner,
 ) -> (Lcd, &'static SharedI2cBus) {
-    let i2c = init_i2c_shared(i2c0);
+    let i2c = init_i2c_shared(i2c0, spawner);
     let cfg = display_spi_config();
     let spi = Spi::new(spi2.spi2, cfg)
         .expect("SPI2 init failed")
@@ -169,10 +184,11 @@ pub type Lcd = display::Ili9342c<SpiInterface<DisplayDevice, Output<'static>>>;
 #[cfg(feature = "cores3")]
 pub async fn init_display(
     spi2: Spi2Resources<'static>,
-    i2c0: I2c<'static, Blocking>,
+    i2c0: I2c0,
+    spawner: Spawner,
 ) -> (Lcd, &'static SharedI2cBus) {
     use m5stack_core::driver::axp2101::Axp2101Driver;
-    let i2c = init_i2c_shared(i2c0);
+    let i2c = init_i2c_shared(i2c0, spawner);
     // AW9523B LCD/touch reset + AXP2101 backlight (best-effort, logs internally).
     m5stack_core::board::cores3::power_display_reset(i2c).await;
     // Enable the VBAT ADC so the m5go bin can read the cell voltage.
@@ -368,14 +384,15 @@ mod lvgl_bus {
     #[cfg(feature = "cores3")]
     pub async fn lvgl_bringup(
         spi2: Spi2Resources<'static>,
-        i2c0: esp_hal::i2c::master::I2c<'static, esp_hal::Blocking>,
+        i2c0: super::I2c0,
+        spawner: embassy_executor::Spawner,
         dma_rx: DmaRxBuf,
         dma_tx: DmaTxBuf,
     ) -> (
         DisplayBus,
         &'static m5stack_core::io::shared_i2c::SharedI2cBus,
     ) {
-        let i2c = super::init_i2c_shared(i2c0);
+        let i2c = super::init_i2c_shared(i2c0, spawner);
         m5stack_core::board::cores3::power_display_reset(i2c).await;
         let dbus = spi2
             .into_display_only(dma_rx, dma_tx)

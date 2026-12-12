@@ -200,9 +200,15 @@ immediate `Short(1)` events preserves "double-tap = 2 steps" without the delay.
 - `board::init()` — esp-hal at max CPU clock (heap setup stays with the app).
 - `board::fire27::Board::split(peripherals)` / `board::cores3::Board::split(...)`
   — the boards' pin wiring as data: `spi2` (display+SD bus resources), `i2c0`
-  (hardened config; returned *blocking* so the app binds the IRQ core via
-  `into_async()`), buttons, radio, console peripherals, free M5-Bus pins, and
-  `SystemResources` (timers, SW interrupts, `CPU_CTRL`, `LPWR`).
+  (hardened config; returned *blocking* so the app binds the IRQ core: Fire27
+  via `into_async()`, CoreS3 via `i2c0.start(spawner)`), buttons, radio,
+  console peripherals, free M5-Bus pins, and `SystemResources` (timers, SW
+  interrupts, `CPU_CTRL`, `LPWR`).
+- CoreS3: `i2c0.start(spawner)` also starts the PMIC's VBUS input-limit task.
+  Once a second it reads the cell: a finished charge sets 100 mA, so the cell
+  supplies the system (on USB with a full cell VSYS was unsteady otherwise);
+  under 4000 mV it sets 1500 mA; in between the limit stays. Each change logs
+  `PMIC: VBUS input limit <mA> mA (charge done <bool>, batt <mV> mV)`.
 - `board::display` (feature `display`) — ILI9342C panel init shared by both
   boards; `board::spi2` — the shared display+SD bus with the bring-up ordering
   encoded (display first, bounded SD attempts, CoreS3 GPIO35 MISO/DC re-mux).

@@ -44,7 +44,7 @@ bench = false
 # already on (via `heap`) — `init_heap`'s `#[ram(reclaimed)]` region needs the
 # esp-idf bootloader crate in the graph; a heap-free build never pulls it.
 fire27 = ["esp-hal/esp32", "esp-alloc?/esp32", "esp-radio?/esp32", "esp-sync/esp32", "esp-bootloader-esp-idf?/esp32", "esp-rtos?/esp32"]
-cores3 = ["esp-hal/esp32s3", "esp-alloc?/esp32s3", "esp-radio?/esp32s3", "esp-sync/esp32s3", "esp-bootloader-esp-idf?/esp32s3", "esp-rtos?/esp32s3"]
+cores3 = ["dep:embassy-executor", "esp-hal/esp32s3", "esp-alloc?/esp32s3", "esp-radio?/esp32s3", "esp-sync/esp32s3", "esp-bootloader-esp-idf?/esp32s3", "esp-rtos?/esp32s3"]
 # Enables the masked 1-Wire ROM search (driver::onewire::Search::new_with_mask),
 # constraining enumeration to addresses matching fixed bits under a mask.
 search-masks = []

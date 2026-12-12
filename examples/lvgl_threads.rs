@@ -203,7 +203,7 @@ async fn main(spawner: Spawner) {
     #[cfg(feature = "fire27")]
     let (dbus, _input) = board::lvgl_bringup(board.spi2, board.buttons, dma_rx, dma_tx).await;
     #[cfg(feature = "cores3")]
-    let (dbus, _i2c) = board::lvgl_bringup(board.spi2, board.i2c0, dma_rx, dma_tx).await;
+    let (dbus, _i2c) = board::lvgl_bringup(board.spi2, board.i2c0, spawner, dma_rx, dma_tx).await;
     DISPLAY.try_send(common::ui::DisplayDriver::new(dbus)).ok();
 
     // (1) BEFORE the display is created — the registration is read by both the

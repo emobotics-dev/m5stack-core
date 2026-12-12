@@ -31,8 +31,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   AXP2101 power path over a briefly borrowed I2C0, so headless images get it too:
   at the PMIC's power-on 3.3 V, its over-voltage cut switched idle boards off.
   `board::cores3::configure_power_path` does the same for an image that skips `init`.
+- **The CoreS3 sets its VBUS input limit by the cell's state**, which oxicharge
+  did in its UI. Once a second a board task reads the AXP2101: a finished charge
+  sets 100 mA, so the cell supplies the system (on USB with a full cell, VSYS
+  went unsteady, and the LED bars and the DCDC over-voltage cut with it); under
+  4000 mV it sets 1500 mA; in between the limit stays. Each change logs
+  `PMIC: VBUS input limit <mA> mA (charge done <bool>, batt <mV> mV)`. The
+  policy is `io::pmic::InputLimitPolicy`, host-tested.
 
 ### Changed
+
+- **The CoreS3's `Board.i2c0` is a `board::cores3::SysI2c`**, and
+  `i2c0.start(spawner)` is the way to the shared bus: it makes the bus async on
+  the calling core, as `into_async()` did, and starts the input-limit task on
+  that spawner's executor. No image uses the internal bus without the task.
+  Replace `SharedI2cBus::new(board.i2c0.into_async())` with
+  `board.i2c0.start(spawner)`. Fire27 is unchanged.
 
 - **`Sk6812Driver::new` and `with_channel` take the frame buffer**, a
   `&'static mut [PulseCode; CODES]`. `write` built its frame on the stack and
