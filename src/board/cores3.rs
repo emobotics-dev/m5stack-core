@@ -61,10 +61,10 @@ use crate::io::shared_i2c::SharedI2cBus;
 /// AXP2101 PMIC I2C address on CoreS3.
 const AXP2101_ADDR: u8 = 0x34;
 
-/// The power path, DCDC1 at 3.1 V first among it, from [`crate::board::init`], so no image
-/// runs without it: at the PMIC's power-on 3.3 V, its over-voltage cut has switched idle
-/// CoreS3s off. The bus is borrowed and released before [`Board::split`] takes it.
-pub(crate) fn configure_power_path_at_init(p: &mut Peripherals) {
+/// The power path, DCDC1 at 3.1 V first among it: at the PMIC's power-on 3.3 V, its
+/// over-voltage cut has switched idle CoreS3s off. [`crate::board::init`] runs it; an image
+/// that skips `init` calls it first. I2C0 is borrowed and released.
+pub fn configure_power_path(p: &mut Peripherals) {
     let i2c = I2c::new(
         p.I2C0.reborrow(),
         I2cConfig::default().with_frequency(Rate::from_khz(400)),

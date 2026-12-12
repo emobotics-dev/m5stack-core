@@ -10,6 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **`board::fire27::CONSOLE_BAUD`**: the rate the Fire27's console runs UART0 at,
   1 Mbaud, for the application's console to open it with.
+- **The CoreS3 runs DCDC1 at 3.1 V from `board::init` on.** `init` sets up the
+  AXP2101 power path over a briefly borrowed I2C0, so headless images get it too:
+  at the PMIC's power-on 3.3 V, its over-voltage cut switched idle boards off.
+  `board::cores3::configure_power_path` does the same for an image that skips `init`.
 - **The CoreS3 fetches from flash in QIO, whichever bootloader was written.**
   `board::init` sets the flash chip's QE bit and switches the cache to QIO
   through the ROM, as ESP-IDF's bootloader does; the bootloaders probe-rs and
