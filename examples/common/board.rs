@@ -24,7 +24,14 @@ use m5stack_core::board::display;
 use m5stack_core::board::spi2::Spi2Resources;
 use m5stack_core::io::shared_i2c::SharedI2cBus;
 
-pub use m5stack_core::board::init;
+/// The board's bring-up, then the flash raised to QIO on the CoreS3: the chip's
+/// part, which an application calls itself.
+pub fn init() -> esp_hal::peripherals::Peripherals {
+    let p = m5stack_core::board::init();
+    #[cfg(feature = "cores3")]
+    let _ = esp32_platform::flash::raise_to_qio();
+    p
+}
 pub use m5stack_core::io::buttons::{ButtonAction, ButtonEvent, ButtonId};
 
 pub use m5stack_core::io::{InputCaps, input_caps};

@@ -33,7 +33,7 @@
 //!   on CoreS3 (ESP32-S3).
 //! - **Fire27 cannot DMA out of PSRAM** — the application must keep the
 //!   `embassy_net::StackResources` and socket buffers in internal RAM. CoreS3 has
-//!   headroom and may place large app buffers in PSRAM (see [`crate::mem`]).
+//!   headroom and may place large app buffers in PSRAM (see `esp32_platform::mem`).
 //! - With BLE coexistence (`coex`), budget the extra controller heap (~96 KB
 //!   reclaimed on ESP32, less on S3).
 

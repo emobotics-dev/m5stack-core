@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Multicore harness demo: `board::run_app_core` parks + starts the APP core on
+//! Multicore harness demo: `esp32_platform::app_core::run_app_core` parks + starts the APP core on
 //! an esp-rtos InterruptExecutor and spawns a task there, while `main` keeps
 //! running on the PRO core. Both cores log to the console, so a serial
 //! monitor shows interleaved `[APP core]` / `[PRO core]` ticks — proof the
@@ -44,7 +44,7 @@ async fn main(_spawner: Spawner) {
     // Park + start the APP core on its own InterruptExecutor (SWI2) and spawn a
     // task there. The guard must outlive the program (dropping it stops the core).
     let app_stack = make_static!(Stack::<8192>::new());
-    let _app_core = m5stack_core::board::run_app_core(
+    let _app_core = esp32_platform::app_core::run_app_core(
         board.system.cpu_ctrl,
         board.system.sw_int.intr2,
         app_stack,

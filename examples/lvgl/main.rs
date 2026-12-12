@@ -69,13 +69,13 @@ pub extern "C" fn demos_lv_assert_handler() {
 /// first reading (drift). See #49.
 #[embassy_executor::task]
 async fn heap_stats_task() {
-    let base = m5stack_core::mem::internal_free();
+    let base = esp32_platform::mem::internal_free();
     log::info!("[heap] internal free baseline: {} B", base);
     let mut n = 0u32;
     loop {
         Timer::after(Duration::from_secs(10)).await;
         n += 1;
-        let now = m5stack_core::mem::internal_free();
+        let now = esp32_platform::mem::internal_free();
         log::info!(
             "[heap] t={}s internal free: {} B (drift {} B)",
             n * 10,

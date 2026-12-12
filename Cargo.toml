@@ -23,7 +23,6 @@ include = [
     "/tools/**",
     "/docs/**",
     "/build.rs",
-    "/linker-check/**",
     "/Cargo.toml",
     "/README.md",
     "/CHANGELOG.md",
@@ -58,20 +57,10 @@ serial-cmd = []
 # switch USB VBUS). No effect unless the env var is set at build time; never
 # enable in production.
 test-fault-inject = []
-# Multicore app-core harness (board::run_app_core): parks + starts the APP core
-# on an esp-rtos InterruptExecutor with the waiti idle loop, encapsulating the
-# park_core JTAG-reset workaround. Pulls esp-rtos (its embassy InterruptExecutor).
-multicore = ["dep:esp-rtos", "dep:embassy-executor"]
-# Global-heap ownership (the `mem` module): `mem::init_heap(profile, psram)`
-# declares the esp-alloc DRAM regions (HIL-proven per-board sizes) so a binary
-# never calls `esp_alloc::heap_allocator!` itself. PSRAM-free, so a board with
-# no external RAM (or that just doesn't want it) enables only this.
-heap = ["dep:esp-alloc", "dep:allocator-api2", "dep:esp-bootloader-esp-idf"]
-# External PSRAM heap support (the PSRAM region + the `psram_box`/`psram_vec`
-# checked allocators). Implies `heap`. Enabling it activates a build-time guard
-# requiring opt-level > 0 (build.rs) and the compile-time `PsramSafe` atomic
-# check (uses the `esp` nightly auto-trait features).
-psram = ["heap"]
+# Global-heap ownership (the `mem` module): `mem::init_heap(profile)` declares
+# the esp-alloc DRAM regions at the HIL-proven per-board sizes, so a binary never
+# calls `esp_alloc::heap_allocator!` itself. PSRAM is esp32-platform's.
+heap = ["dep:esp-alloc", "dep:esp-bootloader-esp-idf"]
 # On-board ILI9342C panel bring-up (board::display) and the display/SD-card
 # device construction on the shared SPI2 bus (board::spi2::Spi2Parts::finish).
 display = ["dep:lcd-async", "dep:embassy-embedded-hal", "dep:embedded-graphics-core"]
@@ -99,14 +88,14 @@ coex     = ["esp-radio/coex", "wifi", "ble"]                  # software WiFi/BL
 # oxivgl's blocking flush wait links against — without it every example fails to
 # link, not just the LVGL ones, because oxivgl is an unconditional dev-dep.
 ex-common = [
-    "display", "psram", "wifi-sta", "dep:esp-bootloader-esp-idf",
+    "display", "heap", "wifi-sta", "dep:esp-bootloader-esp-idf",
     "dep:esp-rtos", "esp-rtos/embassy", "esp-rtos/esp-radio",
     "esp-alloc/internal-heap-stats",
 ]
 ex-fire27 = [
     "ex-common", "fire27", "buttons",
     "esp-rtos/esp32", "esp-sync/esp32", "esp-bootloader-esp-idf/esp32",
-    "esp-println/esp32", "esp-println/uart",
+    "esp-println/esp32", "esp-println/uart", "esp32-platform/esp32",
 ]
 ex-cores3 = [
     "ex-common", "cores3",
@@ -114,13 +103,13 @@ ex-cores3 = [
     "esp-sync/esp32s3", "esp-sync/log-04",
     "esp-bootloader-esp-idf/esp32s3",
     "embassy-executor/log", "embassy-time/log",
-    "esp-println/esp32s3", "esp-println/jtag-serial",
+    "esp-println/esp32s3", "esp-println/jtag-serial", "esp32-platform/esp32s3",
 ]
 # Per-example extras, named by `required-features` on the [[example]] entries.
 ex-lvgl      = []
 ex-sd        = []
 ex-coex      = ["coex"]
-ex-multicore = ["multicore"]
+ex-multicore = []
 ex-probes    = []
 # Two-board WiFi pair (examples/wifi_pair.rs): AP on one target, STA on the
 # other. Needs both modes because one source builds both roles.
@@ -148,9 +137,8 @@ esp-sync            = { version = "=0.3.0" }
 # below for local/example builds so it unifies with the examples' copy (a
 # `links` crate must resolve to a single version).
 esp-bootloader-esp-idf = { version = "=0.6.0", optional = true }
-# Multicore harness only (board::run_app_core): esp-rtos's embassy
-# InterruptExecutor. Stock for publish, patched to the fork below for local
-# builds so it unifies with the examples' copy.
+# The examples' scheduler (`ex-common`). Stock for publish, patched to the fork
+# below for local builds so it unifies with the examples' copy.
 esp-rtos             = { version = "=0.4.0", optional = true, features = ["embassy"] }
 # A FLOOR, not a pin, and the difference is the whole point (referenced via
 # `use esp_rom_sys as _` in lib.rs so it survives `cargo package`).
@@ -174,20 +162,17 @@ embedded-hal        = "1.0.0"
 # Async SPI traits. Already an implicit dependency — `SpiDeviceWithConfig`
 # implements them — but `board::spi2`'s fair device wrapper names them directly,
 # so the edge has to be explicit rather than borrowed from a dev-dependency.
-embedded-hal-async  = "1"
+embedded-hal-async  = "1.0.0"
 embedded-io-async   = "0.7.0"
 
 # Embassy
 embassy-executor    = { version = "0.10.0", features = ["nightly"], optional = true }
-embassy-futures     = "0.1"
+embassy-futures     = "0.1.2"
 embassy-net         = { version = "0.9.1", optional = true, default-features = false, features = ["dhcpv4", "proto-ipv4", "medium-ethernet", "tcp", "udp", "dns"] }
 embassy-sync        = "0.8"
-embassy-time        = "0.5.1"
+embassy-time        = "0.5.2"
 
 # misc
-# Held at 0.3: esp-alloc 0.10 implements allocator-api2 0.3's `Allocator` for its
-# Internal/ExternalMemory; 0.4 is a different trait version → tied to the esp stack.
-allocator-api2      = { version = "0.3.0", default-features = false, features = ["alloc"], optional = true }
 async-button        = { version = "0.2.0", optional = true }
 # async-button 0.2 pins embassy-time 0.4; alias it so we can name that `Duration`
 # to build `ButtonConfig` timings from milliseconds (the BSP itself is on 0.5).
@@ -200,10 +185,10 @@ lcd-async           = { version = "0.1.3", optional = true }
 # Names Rgb565 for `board::display`'s own lcd-async `Model` impl. Held to what
 # lcd-async 0.1.3 itself depends on: the `Model` trait's associated colour type
 # comes from this crate, so a second version would be a different trait bound.
-embedded-graphics-core = { version = "0.4.0", optional = true }
-heapless            = { version = "0.9.3", features = ["nightly"] }
+embedded-graphics-core = { version = "0.4.1", optional = true }
+heapless            = { version = "0.9.4", features = ["nightly"] }
 critical-section    = "1.2"
-log                 = "0.4"
+log                 = "0.4.35"
 static_cell         = { version = "2.1.1", features = ["nightly"] }
 thiserror-no-std    = "2.0.2"
 
@@ -213,14 +198,14 @@ thiserror-no-std    = "2.0.2"
 # not the floating `local` branch, so builds are reproducible. `cargo publish`
 # ignores [patch], so downstream consumers resolve the stock crates.io versions.
 [patch.crates-io]
-esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
-esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
-esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
-esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
-esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
-esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
-esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
-esp-println = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
+esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
+esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
+esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
+esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
+esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
+esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
+esp-println = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
 # oxivgl at oxivgl#42's merge: LVGL's C toolchain is the image's (`ESP_TOOLCHAIN`), and
 # 0.9.2's build script cannot build without a GCC libc sysroot, which esp-ci does not carry.
 # Moves to the crates.io release that follows it.
@@ -229,7 +214,7 @@ oxivgl-sys   = { git = "https://github.com/emobotics-dev/oxivgl.git", rev = "7c4
 # oxivgl's `rtos-sem` asks for the crates.io release; the examples use the fork.
 # Without this they resolve to two crates and the semaphore handle oxivgl returns
 # is a different type from the one esp-rtos registers.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
 
 [workspace]
 
@@ -378,11 +363,15 @@ sdspi                 = { git = "https://github.com/emobotics-dev/embedded-fatfs
 embedded-fatfs        = { git = "https://github.com/emobotics-dev/embedded-fatfs.git", rev = "5864dc2321037a6b687059a3c19d7ba3db5e57f9", default-features = false, features = ["alloc", "lfn", "log"] }
 block-device-adapters = { git = "https://github.com/emobotics-dev/embedded-fatfs.git", rev = "5864dc2321037a6b687059a3c19d7ba3db5e57f9" }
 block-device-driver   = { git = "https://github.com/emobotics-dev/embedded-fatfs.git", rev = "5864dc2321037a6b687059a3c19d7ba3db5e57f9" }
-aligned               = "0.4.2"
-embedded-hal-async    = "1"
+aligned               = "0.4.3"
+embedded-hal-async    = "1.0.0"
 # probe_pmic_init: esp-hal's persistent RTC memory takes these atomics, not core's.
 portable-atomic       = "1.15"
-# The examples' log backend and panic print: an application brings its own console.
+# The examples are applications: the QIO raise, PSRAM, the second core's executor
+# and the RTC watchdog are the chip's, esp32-platform's. Their console stays
+# esp-println: probes that block their executor would starve the platform's drain.
+esp32-platform        = { git = "https://github.com/emobotics-dev/esp32-platform.git", rev = "b4e7c55616dd979122ad554720afe79c779fcce1", features = ["flash", "heap", "psram", "app-core", "watchdog", "aes"] }
+# The examples' log backend and panic print.
 esp-println           = { version = "0.18", default-features = false, features = ["critical-section", "log-04", "timestamp"] }
 oxivgl               = { workspace = true }
 oxivgl-sys           = { workspace = true }
@@ -393,7 +382,7 @@ oxivgl-sys           = { workspace = true }
 # Native threads and semaphores. esp-rtos exposes neither on its own surface —
 # these are the primitives esp-radio's WiFi/BT internals use, registered by
 # `esp_rtos::start()`. Examples only: the library must stay crates.io-resolvable.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "be08fd7dfd0bfca9ed9b6bd7da7045b816475b42" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "72d6ccb6341dfbc9116850968851f1c95771c95b" }
 # Display
 embedded-graphics    = "0.8.2"
 # BLE (coex). 0.7 because esp-radio links bt-hci **0.9**, which is what 0.7
@@ -403,7 +392,7 @@ embedded-graphics    = "0.8.2"
 # The fork leads the registry here: its esp-radio 1.0.0-beta.2 (upstream main)
 # is unpublished, so `esp-radio`'s pin above resolves for local and example
 # builds only, until upstream releases it.
-trouble-host         = { version = "0.7.0", features = ["default-packet-pool-mtu-255", "scan", "derive"] }
+trouble-host         = { version = "0.8.0", features = ["default-packet-pool-mtu-255", "scan", "derive"] }
 # LVGL (lvgl feature, demos only). Taken as a matched pair from one source:
 # oxivgl-sys emits `oxivgl_render_scratch_*` C→Rust hooks whose Rust side lives in
 # oxivgl, so resolving the two halves separately drifts them apart and the lvgl

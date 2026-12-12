@@ -38,18 +38,19 @@ Exactly one board feature must be enabled. Orthogonal opt-ins:
 | `display` | `board::display` (ILI9342C bring-up) + `board::spi2` device construction | `lcd-async`, `embassy-embedded-hal` |
 | `buttons` | `io::buttons::Buttons` — debounced Fire27 front-panel driver | `async-button` |
 | `heap` | `mem::init_heap` — BSP owns the global heap (DRAM regions + HIL-proven per-board sizes) | `esp-alloc`, `esp-bootloader-esp-idf` |
-| `psram` | external-PSRAM region + checked `psram_box`/`psram_vec` (**implies `heap`**) | (via `heap`) |
-| `multicore` | `board::run_app_core` — park + start the APP core on an esp-rtos `InterruptExecutor` | `esp-rtos` |
 | `serial-cmd` | `io::serial_cmd` HIL command endpoint | — |
 | `search-masks` | masked 1-Wire ROM search | — |
 | `ble`/`wifi`/`wifi-sta`/`coex` | radio (see the radio section) | `embassy-net` (sta) |
 
 A binary built on this BSP can be a thin entry shell: `mem::init_heap` owns the
-heap, `board::run_app_core` the second core, and `io::input_caps()` the input
-model — so per-board boilerplate stays in the BSP, not the application. Logging
-and the panic handler are the chip's, not the board's: they come from
-[`esp32-platform`](https://github.com/emobotics-dev/esp32-platform), to which
-the board hands its console port (see [Console](#console)).
+heap sizes and `io::input_caps()` the input model, so per-board boilerplate
+stays in the BSP, not the application. What knows the chip and no board comes
+from [`esp32-platform`](https://github.com/emobotics-dev/esp32-platform): the
+console and the panic handler, to which the board hands its console port (see
+[Console](#console)), the QIO raise (`esp32_platform::flash::raise_to_qio`,
+CoreS3, after `board::init`), PSRAM (`esp32_platform::mem`), the second core's
+executor (`esp32_platform::app_core`), the RTC watchdog
+(`esp32_platform::watchdog`) and one-block AES (`esp32_platform::aes`).
 
 ## Modules
 
@@ -194,12 +195,6 @@ and `TouchButtons::new(i2c, TouchButtonsConfig::default())` keep each board's
 original timings. Counting still works downstream: an accumulator that sums
 immediate `Short(1)` events preserves "double-tap = 2 steps" without the delay.
 
-#### Watchdog (`io::watchdog`)
-
-`watchdog_feed_loop(rtc, timeout_secs, feed_every_secs)` arms the RWDT
-(hardware reset on timeout) and feeds it from the calling executor — the
-backstop for a fully wedged executor.
-
 ### Board bring-up (`board::`)
 
 - `board::init()` — esp-hal at max CPU clock (heap setup stays with the app).
@@ -269,11 +264,10 @@ neutral greys as a labelled checkerboard for judging a panel by eye.
 
 ### Memory (`mem::`)
 
-The BSP owns the global heap (feature **`heap`**, implied by `psram`): one call,
+The BSP owns the global heap's sizes (feature **`heap`**): one call,
 `mem::init_heap(profile)`, declares the `esp-alloc` DRAM regions for a
-`HeapProfile` (the HIL-proven per-board sizes) — so a binary never spells out
-`esp_alloc::heap_allocator!`. **`init_heap` never touches PSRAM** — that's a
-separate, deliberate decision, made below:
+`HeapProfile`, the HIL-proven per-board sizes, so a binary never spells out
+`esp_alloc::heap_allocator!`. It never touches PSRAM.
 
 ```rust
 use m5stack_core::mem::{self, HeapProfile};
@@ -283,83 +277,12 @@ mem::init_heap(HeapProfile::Lvgl);    // reclaimed-ROM only
 mem::init_heap(HeapProfile::Coex);    // more controller heap
 ```
 
-When no profile fits — a binary whose sizes are tuned against its own workload
-rather than a shared one — `init_heap_sized!` takes the region sizes directly.
-It is a macro, not a function, because `heap_allocator!` sizes a `static` and
-needs the value as a literal at the expansion site. The profiles above route
-through it, so it is the path they all take rather than a second implementation
-beside them.
-
-```rust
-m5stack_core::init_heap_sized!(reclaimed: 56 * 1024);              // reclaimed only
-m5stack_core::init_heap_sized!(reclaimed: 96 * 1024, dram: 24 * 1024);
-m5stack_core::init_heap_sized!(dram: 64 * 1024);                   // plain DRAM only
-```
-
-Prefer a profile: it is HIL-proven and shared, and a binary that picks its own
-number owns the consequences of getting it wrong. Reach for `init_heap_sized!`
-when that number *is* the validated result — e.g. an LVGL workload that OOMs
-mid-render at the `Lvgl` profile's 50 K. The region budget is the same either
-way: esp-alloc holds at most three regions and `psram_split` wants one.
-
-PSRAM specifics, behind the **`psram`** feature. Both boards have external SPI
-PSRAM (Fire27 ~4 MB, CoreS3 ~8 MB). Getting PSRAM into the global heap is
-opt-in and explicit — no function does it as a side effect of anything else,
-because once a region carries external capability, *every* plain
-`alloc::vec!` / `Box` / `String` in the whole crate graph (not just your own
-code) becomes eligible to silently spill into it once internal DRAM runs out.
-
-```rust
-use m5stack_core::mem;
-
-// The default: maps PSRAM as one private region. Never touches the global
-// heap — nothing here is ever reachable by a plain allocation.
-let psram = mem::psram_map(peripherals.PSRAM);
-```
-
-For **deliberate** global exposure — so the checked `psram_box` / `psram_vec`
-helpers (atomic-bearing types rejected at compile time) can reach part of
-PSRAM — use `mem::psram_split` instead, which splits *mapping* from
-*registering*:
-
-```rust
-use m5stack_core::mem;
-
-// Carve 512 KiB private off the base; register the remainder with the global heap.
-let split = mem::psram_split(peripherals.PSRAM, 512 * 1024)?;
-// `split.private: &'static mut [MaybeUninit<u8>]` — no unsafe at the call site,
-// base is large-aligned. `split.global_free` = external bytes now in the heap.
-
-let mut big = mem::psram_vec::<u8>(512 * 1024);  // in PSRAM; atomics rejected at compile time
-let scratch = mem::psram_box([0u32; 1024]);      // in PSRAM
-let dma = mem::dma_buffer(4 * 1024);             // in internal DRAM; DMA-safe
-```
-
-`reserve: 0` is the maximal-exposure case — an empty private slice, all PSRAM
-global — sound but rarely what you want; reach for `psram_map` if you don't
-need any global exposure at all. `psram_split` returns
-`Result<PsramSplit, PsramSplitError>` (`NotMapped`, or `TooSmall { available }`).
-
-The raw markers `ExternalMemory` / `InternalMemory` are still re-exported for
-direct `allocator_api2` use, but they skip the atomic check — use them only when
-you know what's going into PSRAM.
-
-For headroom checks, `mem::internal_free()` / `mem::external_free()` return the
-global heap's free internal-DRAM / external-PSRAM bytes (`O(1)`) without a binary
-touching `esp_alloc`.
-
-The three hardware caveats are now mostly **enforced** rather than just
-documented:
-
-| Caveat | Enforcement |
-|--------|-------------|
-| No `Atomic*` in PSRAM (broken atomic RMW on ESP32/-S3) | **Compile-time** — `psram_box`/`psram_vec` bound `T: PsramSafe`, a `Send`/`Sync`-style auto trait with negative impls for the atomics. A type embedding an atomic (directly or transitively) won't compile. |
-| ESP32 (Fire27) can't DMA out of PSRAM | **Runtime `debug_assert`** — `mem::assert_dma_capable(buf)` rejects a PSRAM-backed buffer on Fire27 (no-op on CoreS3, which *can* DMA from PSRAM). Use `mem::dma_buffer(n)` to get an internal-DRAM buffer. |
-| PSRAM timing needs `opt-level` > 0 | **Build-time** — `build.rs` fails the build if the `psram` feature is on at `opt-level = 0`. Both profiles already use `"s"`. |
-
-`PsramSafe` requires the `esp` toolchain's `auto_traits` + `negative_impls`
-(enabled only when `psram` is on). No esp-hal Cargo feature is required — PSRAM
-itself is available under the already-enabled `unstable` feature.
+The rest is the chip's, in `esp32_platform::mem`: `init_heap_sized!` for sizes
+no profile fits, PSRAM private (`psram_map`) or split onto the global heap
+(`psram_split`, with `PsramConfig::default()` on both boards), the checked
+`psram_box`/`psram_vec`, `dma_buffer`, `assert_dma_capable` and the free-byte
+counters. esp-alloc holds at most three regions: two from `init_heap`, one from
+`psram_split`.
 
 ### Firmware identity
 
@@ -458,7 +381,7 @@ per target directory.
 | `lvgl_sched` | LVGL pipeline stress harness — measures the above           | `ex-lvgl` |
 | `coex`     | `wifi_sta` plus a BLE peer-MAC scanner                          | `--example coex`, `ex-coex`, `--release` |
 | `sd`       | mount the SD card on the shared SPI2 bus + list the root dir (read-only) | `ex-sd` |
-| `multicore`| runs a task on the APP core via `board::run_app_core` (interleaved PRO/APP ticks) | `ex-multicore` |
+| `multicore`| runs a task on the APP core via `esp32_platform::app_core::run_app_core` (interleaved PRO/APP ticks) | `ex-multicore` |
 
 Notes on building:
 

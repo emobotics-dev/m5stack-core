@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! `mem::psram_split` — carve a **private** PSRAM region for a foreign allocator
+//! `esp32_platform::mem::psram_split` — carve a **private** PSRAM region for a foreign allocator
 //! (e.g. LVGL's TLSF) while the remainder backs the global heap.
 //!
 //! Log-only (no display). It demonstrates the API and self-validates on hardware:
@@ -22,7 +22,8 @@ extern crate alloc;
 
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
-use m5stack_core::mem;
+use esp_hal::psram::PsramConfig;
+use esp32_platform::mem;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -40,7 +41,7 @@ async fn main(_spawner: Spawner) {
     common::boot!(board, Default);
 
     log::info!("[psram] split: reserving {} KiB private", RESERVE / 1024);
-    let ok = match mem::psram_split(board.psram, RESERVE) {
+    let ok = match mem::psram_split(board.psram, PsramConfig::default(), RESERVE) {
         Ok(split) => validate(split),
         Err(e) => {
             log::error!("[psram] split FAILED: {:?}", e);

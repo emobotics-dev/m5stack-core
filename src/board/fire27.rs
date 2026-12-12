@@ -75,7 +75,7 @@ pub struct Board {
     /// PDMA channel for [`Self::spi3`] — SPI3's own dedicated PDMA unit, not
     /// shared with `spi2` (`DMA_SPI2`).
     pub spi3_dma: SpiDmaChannel<'static>,
-    /// External SPI PSRAM (~4 MB) — feed to `mem::psram_map` / `mem::psram_split`
+    /// External SPI PSRAM (~4 MB) — feed to `esp32_platform::mem::psram_map` / `psram_split`
     /// (the ESP32 cannot DMA from PSRAM). [feature `psram`]
     pub psram: esp_hal::peripherals::PSRAM<'static>,
     pub m5bus: M5Bus<'static>,
