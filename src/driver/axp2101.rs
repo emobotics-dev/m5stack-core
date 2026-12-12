@@ -112,6 +112,65 @@ const REG_PWROFF_STATUS: u8 = 0x21;
 
 pub use crate::io::pmic::PowerReasons;
 
+/// The CoreS3's power path, register by register: each register and the value it takes,
+/// given the one it holds. [`Axp2101Driver::configure_cores3_power_path`] lists the choices.
+const CORES3_POWER_PATH: [(u8, RegisterUpdate); 9] = [
+    (REG_DC_OVP_UVP, |v| v & !DC_UVP_POWER_OFF_BITS),
+    (REG_DCDC1_VOL, |v| (v & !DCDC1_CODE_BITS) | DCDC1_CODE),
+    (REG_CHARGE_VOLTAGE, |_| CHARGE_VOLTAGE_4V2),
+    (REG_ALDO1_VOL, |_| aldo_code(0)),
+    (REG_ALDO1_VOL + 1, |_| aldo_code(1)),
+    (REG_ALDO1_VOL + 2, |_| aldo_code(2)),
+    (REG_ALDO1_VOL + 3, |_| aldo_code(3)),
+    (REG_LDO_EN, |v| v | ALDO_BLDO_EN_BITS),
+    (REG_TS_PIN_CTRL, |v| v | TS_EXTERNAL_INPUT_BIT),
+];
+
+/// What a register becomes, given what it holds.
+type RegisterUpdate = fn(u8) -> u8;
+
+const fn aldo_code(index: usize) -> u8 {
+    ((ALDO_MV[index] - 500) / 100) as u8
+}
+
+fn log_dcdc1(reg: u8) {
+    let set = reg & DCDC1_CODE_BITS;
+    info!(
+        "AXP2101 DCDC1 (VDD_3V3) at {} mV (reg 0x{:02x} = 0x{:02x})",
+        1500 + 100 * u16::from(set),
+        REG_DCDC1_VOL,
+        set
+    );
+}
+
+/// [`Axp2101Driver::configure_cores3_power_path`] over a blocking bus, for board init:
+/// before the executor runs, and before anything draws enough to trip the PMIC.
+pub fn configure_cores3_power_path_blocking(
+    i2c: &mut esp_hal::i2c::master::I2c<'_, esp_hal::Blocking>,
+    address: u8,
+) -> Result<(), Axp2101Error> {
+    for (reg, to) in CORES3_POWER_PATH {
+        let old = read_reg_blocking(i2c, address, reg)?;
+        let new = to(old);
+        if old != new {
+            info!("AXP2101 reg 0x{reg:02x}: 0x{old:02x} -> 0x{new:02x}");
+            i2c.write(address, &[reg, new])?;
+        }
+    }
+    log_dcdc1(read_reg_blocking(i2c, address, REG_DCDC1_VOL)?);
+    Ok(())
+}
+
+fn read_reg_blocking(
+    i2c: &mut esp_hal::i2c::master::I2c<'_, esp_hal::Blocking>,
+    address: u8,
+    reg: u8,
+) -> Result<u8, Axp2101Error> {
+    let mut buf = [0u8; 1];
+    i2c.write_read(address, &[reg], &mut buf)?;
+    Ok(buf[0])
+}
+
 pub struct Axp2101Driver {
     i2c: &'static SharedI2cBus,
     address: u8,
@@ -237,41 +296,12 @@ impl Axp2101Driver {
     ///   thermistor; as a temperature input the charger can take the bus voltage for a
     ///   cold battery and stop charging, depending on the chip's EFUSE default.
     pub async fn configure_cores3_power_path(&mut self) -> Result<(), Axp2101Error> {
-        let protections = self.read_reg(REG_DC_OVP_UVP).await?;
-        self.set_reg(
-            REG_DC_OVP_UVP,
-            protections,
-            protections & !DC_UVP_POWER_OFF_BITS,
-        )
-        .await?;
-        let dcdc1 = self.read_reg(REG_DCDC1_VOL).await?;
-        self.set_reg(
-            REG_DCDC1_VOL,
-            dcdc1,
-            (dcdc1 & !DCDC1_CODE_BITS) | DCDC1_CODE,
-        )
-        .await?;
-        let set = self.read_reg(REG_DCDC1_VOL).await? & DCDC1_CODE_BITS;
-        info!(
-            "AXP2101 DCDC1 (VDD_3V3) at {} mV (reg 0x{:02x} = 0x{:02x})",
-            1500 + 100 * u16::from(set),
-            REG_DCDC1_VOL,
-            set
-        );
-        let charge = self.read_reg(REG_CHARGE_VOLTAGE).await?;
-        self.set_reg(REG_CHARGE_VOLTAGE, charge, CHARGE_VOLTAGE_4V2)
-            .await?;
-        for (register, mv) in (REG_ALDO1_VOL..).zip(ALDO_MV) {
-            let code = u8::try_from(mv.saturating_sub(500) / 100).unwrap_or(u8::MAX);
-            let old = self.read_reg(register).await?;
-            self.set_reg(register, old, code).await?;
+        for (reg, to) in CORES3_POWER_PATH {
+            let old = self.read_reg(reg).await?;
+            self.set_reg(reg, old, to(old)).await?;
         }
-        let ldos = self.read_reg(REG_LDO_EN).await?;
-        self.set_reg(REG_LDO_EN, ldos, ldos | ALDO_BLDO_EN_BITS)
-            .await?;
-        let ts = self.read_reg(REG_TS_PIN_CTRL).await?;
-        self.set_reg(REG_TS_PIN_CTRL, ts, ts | TS_EXTERNAL_INPUT_BIT)
-            .await
+        log_dcdc1(self.read_reg(REG_DCDC1_VOL).await?);
+        Ok(())
     }
 
     /// Write `new` to `reg`, which read `old`, and say so when it changes anything: the

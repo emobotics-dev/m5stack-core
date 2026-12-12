@@ -53,11 +53,38 @@ use embassy_time::{Duration, Timer};
 use crate::board::spi2::Spi2Resources;
 use crate::board::{SoftwareInterrupts, SystemResources};
 use crate::driver::aw9523b::{Aw9523bDriver, Aw9523bError, Aw9523bResources};
-use crate::driver::axp2101::{Axp2101Driver, Axp2101Error, PowerReasons};
+use crate::driver::axp2101::{
+    Axp2101Driver, Axp2101Error, PowerReasons, configure_cores3_power_path_blocking,
+};
 use crate::io::shared_i2c::SharedI2cBus;
 
 /// AXP2101 PMIC I2C address on CoreS3.
 const AXP2101_ADDR: u8 = 0x34;
+
+/// The power path, DCDC1 at 3.1 V first among it, from [`crate::board::init`], so no image
+/// runs without it: at the PMIC's power-on 3.3 V, its over-voltage cut has switched idle
+/// CoreS3s off. The bus is borrowed and released before [`Board::split`] takes it.
+pub(crate) fn configure_power_path_at_init(p: &mut Peripherals) {
+    let i2c = I2c::new(
+        p.I2C0.reborrow(),
+        I2cConfig::default().with_frequency(Rate::from_khz(400)),
+    );
+    let result = match i2c {
+        Ok(i2c) => {
+            let mut i2c = i2c
+                .with_sda(p.GPIO12.reborrow())
+                .with_scl(p.GPIO11.reborrow());
+            configure_cores3_power_path_blocking(&mut i2c, AXP2101_ADDR)
+        }
+        Err(e) => {
+            error!("AXP2101 power-path setup: I2C0 config rejected: {:?}", e);
+            return;
+        }
+    };
+    if let Err(e) = result {
+        error!("AXP2101 power-path setup failed: {:?}", e);
+    }
+}
 /// Display backlight rail: AXP2101 DLDO1 @ 3.3 V.
 const BACKLIGHT_MV: u16 = 3300;
 
