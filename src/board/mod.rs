@@ -63,7 +63,7 @@ pub fn init() -> Peripherals {
     #[cfg(feature = "cores3")]
     {
         flash::raise_to_qio();
-        cores3::configure_power_path(&mut p);
+        cores3::configure_power_path(p.I2C0.reborrow(), p.GPIO12.reborrow(), p.GPIO11.reborrow());
     }
     p
 }

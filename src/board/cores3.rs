@@ -42,7 +42,7 @@ use esp_hal::{
     dma::AhbGdmaChannel,
     gpio::AnyPin,
     i2c::master::{BusTimeout, Config as I2cConfig, I2c, SoftwareTimeout},
-    peripherals::{BT, PCNT0_UNIT1, Peripherals, RMT, USB_DEVICE, WIFI},
+    peripherals::{BT, GPIO11, GPIO12, I2C0, PCNT0_UNIT1, Peripherals, RMT, USB_DEVICE, WIFI},
     spi::master::AnySpi,
     time::Rate,
     timer::{AnyTimer, timg::TimerGroup},
@@ -63,17 +63,15 @@ const AXP2101_ADDR: u8 = 0x34;
 
 /// The power path, DCDC1 at 3.1 V first among it: at the PMIC's power-on 3.3 V, its
 /// over-voltage cut has switched idle CoreS3s off. [`crate::board::init`] runs it; an image
-/// that skips `init` calls it first. I2C0 is borrowed and released.
-pub fn configure_power_path(p: &mut Peripherals) {
+/// that skips `init` calls it first, on the PMIC's bus: I2C0, SDA GPIO12, SCL GPIO11.
+pub fn configure_power_path(i2c0: I2C0<'_>, sda: GPIO12<'_>, scl: GPIO11<'_>) {
     let i2c = I2c::new(
-        p.I2C0.reborrow(),
+        i2c0,
         I2cConfig::default().with_frequency(Rate::from_khz(400)),
     );
     let result = match i2c {
         Ok(i2c) => {
-            let mut i2c = i2c
-                .with_sda(p.GPIO12.reborrow())
-                .with_scl(p.GPIO11.reborrow());
+            let mut i2c = i2c.with_sda(sda).with_scl(scl);
             configure_cores3_power_path_blocking(&mut i2c, AXP2101_ADDR)
         }
         Err(e) => {
