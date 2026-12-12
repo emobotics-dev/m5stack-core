@@ -39,7 +39,7 @@ STA_UNTIL="wifi-pair: associated with"
 #
 # No panel video anywhere in here — neither role drives the display, and the
 # bench phone has no lock, so two concurrent recorders would simply fail.
-# Once, before two runs would each install it.
+# Once: a missing harness fails here, not as two silent boards.
 ESP32_HIL=$("$root/tools/demo-run.sh" --hil) || exit 1
 export ESP32_HIL
 

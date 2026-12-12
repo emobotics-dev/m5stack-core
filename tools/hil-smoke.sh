@@ -101,8 +101,8 @@ if [ "$SET" = pair ]; then
     exec "$root/tools/hil-wifi-pair.sh"
 fi
 
-# Once for every case: a harness that cannot be had fails the set here, not as
-# one "never printed" per case.
+# Once for every case: a missing harness fails the set here, not as one
+# "never printed" per case.
 ESP32_HIL=$("$root/tools/demo-run.sh" --hil) || exit 1
 export ESP32_HIL
 

@@ -489,8 +489,8 @@ The **host-side** harness of
 [`esp32-platform`](https://github.com/emobotics-dev/esp32-platform), for driving a
 board from a workstation or CI: claim it, put the right image on it, capture what
 it says, and — optionally — judge the result. It is not part of the published
-BSP and no firmware depends on it. The wrappers here install it themselves, at
-the esp32-platform rev `Cargo.toml` pins, or run the binary `$ESP32_HIL` names.
+BSP and no firmware depends on it. Install it from esp32-platform: the wrappers
+here find it on `PATH`, or where `$ESP32_HIL` says.
 
 ```sh
 cp hil.toml.example hil.toml              # once: name your boards
