@@ -41,6 +41,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **esp-radio builds a TX frame in a static buffer per interface, not on the
+  stack** (fork pin `01bb7d5`). Each transmit zeroed an MTU-sized array in its
+  caller's frame, so embassy-net's poll and smoltcp's dispatch carried 1.5 KB
+  for it.
+
 - **The display's writes no longer carry a transfer's future.** A panel write
   went through `SpiDevice::transaction`, whose future holds room for every
   operation kind, a DMA transfer's descriptors included. The display's device
