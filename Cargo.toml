@@ -162,15 +162,15 @@ embedded-hal        = "1.0.0"
 # Async SPI traits. Already an implicit dependency — `SpiDeviceWithConfig`
 # implements them — but `board::spi2`'s fair device wrapper names them directly,
 # so the edge has to be explicit rather than borrowed from a dev-dependency.
-embedded-hal-async  = "1"
+embedded-hal-async  = "1.0.0"
 embedded-io-async   = "0.7.0"
 
 # Embassy
 embassy-executor    = { version = "0.10.0", features = ["nightly"], optional = true }
-embassy-futures     = "0.1"
+embassy-futures     = "0.1.2"
 embassy-net         = { version = "0.9.1", optional = true, default-features = false, features = ["dhcpv4", "proto-ipv4", "medium-ethernet", "tcp", "udp", "dns"] }
 embassy-sync        = "0.8"
-embassy-time        = "0.5.1"
+embassy-time        = "0.5.2"
 
 # misc
 async-button        = { version = "0.2.0", optional = true }
@@ -185,10 +185,10 @@ lcd-async           = { version = "0.1.3", optional = true }
 # Names Rgb565 for `board::display`'s own lcd-async `Model` impl. Held to what
 # lcd-async 0.1.3 itself depends on: the `Model` trait's associated colour type
 # comes from this crate, so a second version would be a different trait bound.
-embedded-graphics-core = { version = "0.4.0", optional = true }
-heapless            = { version = "0.9.3", features = ["nightly"] }
+embedded-graphics-core = { version = "0.4.1", optional = true }
+heapless            = { version = "0.9.4", features = ["nightly"] }
 critical-section    = "1.2"
-log                 = "0.4"
+log                 = "0.4.35"
 static_cell         = { version = "2.1.1", features = ["nightly"] }
 thiserror-no-std    = "2.0.2"
 
@@ -363,8 +363,8 @@ sdspi                 = { git = "https://github.com/emobotics-dev/embedded-fatfs
 embedded-fatfs        = { git = "https://github.com/emobotics-dev/embedded-fatfs.git", rev = "5864dc2321037a6b687059a3c19d7ba3db5e57f9", default-features = false, features = ["alloc", "lfn", "log"] }
 block-device-adapters = { git = "https://github.com/emobotics-dev/embedded-fatfs.git", rev = "5864dc2321037a6b687059a3c19d7ba3db5e57f9" }
 block-device-driver   = { git = "https://github.com/emobotics-dev/embedded-fatfs.git", rev = "5864dc2321037a6b687059a3c19d7ba3db5e57f9" }
-aligned               = "0.4.2"
-embedded-hal-async    = "1"
+aligned               = "0.4.3"
+embedded-hal-async    = "1.0.0"
 # probe_pmic_init: esp-hal's persistent RTC memory takes these atomics, not core's.
 portable-atomic       = "1.15"
 # The examples are applications: the QIO raise, PSRAM, the second core's executor
@@ -392,7 +392,7 @@ embedded-graphics    = "0.8.2"
 # The fork leads the registry here: its esp-radio 1.0.0-beta.2 (upstream main)
 # is unpublished, so `esp-radio`'s pin above resolves for local and example
 # builds only, until upstream releases it.
-trouble-host         = { version = "0.7.0", features = ["default-packet-pool-mtu-255", "scan", "derive"] }
+trouble-host         = { version = "0.8.0", features = ["default-packet-pool-mtu-255", "scan", "derive"] }
 # LVGL (lvgl feature, demos only). Taken as a matched pair from one source:
 # oxivgl-sys emits `oxivgl_render_scratch_*` C→Rust hooks whose Rust side lives in
 # oxivgl, so resolving the two halves separately drifts them apart and the lvgl
