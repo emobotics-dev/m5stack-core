@@ -68,19 +68,19 @@ const RX_FIFO_FULL_WM: u32 = 1 << 5;
 const THRS_LOW: u16 = 0;
 const THRS_HIGH: u16 = 0xFFF;
 
-/// Let the BSP console's drain task run between blocking steps.
+/// Yield to the executor for a moment between blocking steps.
 async fn drain() {
     embassy_time::Timer::after(embassy_time::Duration::from_millis(50)).await;
 }
 
 #[esp_rtos::main]
-async fn main(spawner: Spawner) {
+async fn main(_spawner: Spawner) {
     let p = board::init();
 
     let tg0 = TimerGroup::new(p.TIMG0);
     mem::init_heap(HeapProfile::Default);
     esp_rtos::start(AnyTimer::from(tg0.timer0));
-    let _console = shim::init_console(spawner, board::console_serial(p.USB_DEVICE));
+    shim::init_console(p.USB_DEVICE);
 
     log::info!("#19 GDMA clear_all() completeness probe on {}", board::NAME);
     drain().await;

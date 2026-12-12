@@ -366,7 +366,7 @@ pub struct Board {
     pub i2c0: I2c<'static, Blocking>,
     pub bt: BT<'static>,
     pub wifi: WIFI<'static>,
-    /// USB-Serial-JTAG — console + serial-cmd
+    /// USB-Serial-JTAG — the console, and serial-cmd
     /// ([`crate::io::serial_cmd::SerialCmdResources`]).
     pub usb_device: USB_DEVICE<'static>,
     /// RMT — e.g. the 1-Wire driver ([`crate::io::ow_temp::OnewireResources`]).

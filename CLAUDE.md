@@ -309,7 +309,7 @@ and self-hosts too; that's the precedent. See #36.)
 ## Layout
 
 - `src/board/` — per-board pin wiring + bring-up (`fire27`, `cores3`, `spi2`,
-  `display`). `src/io/` — console, buttons, watchdog, sensor loops. `src/mem/` —
+  `display`). `src/io/` — buttons, watchdog, sensor loops. `src/mem/` —
   global heap + PSRAM. `src/driver/` — onewire, radio, etc.
 - `examples/` — cargo-native examples of *this* crate: `examples/<name>.rs` for
   single-file ones, `examples/<name>/main.rs` for multi-file. `examples/common/`

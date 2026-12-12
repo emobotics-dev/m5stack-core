@@ -11,30 +11,25 @@
 //!
 //! - [`mem::init_heap`] — the global heap (esp-alloc DRAM regions + HIL-proven
 //!   per-board sizes; `heap` feature, implied by `psram`).
-//! - [`io::console::install`] — one-call logging over the chip's native
-//!   transport (UART0 / USB-Serial-JTAG CDC) + an RTC panic breadcrumb
-//!   ([`io::console::take_panic_breadcrumb`]).
-//! - the `panic-handler` feature exports the `#[panic_handler]`.
+//! - the console's port, for the application's console to take: the Fire27's
+//!   UART0 with its pins and baud rate (`board::fire27::CONSOLE_BAUD`), or the
+//!   CoreS3's USB-Serial-JTAG.
 //! - [`board::run_app_core`] — the second-core harness (`multicore` feature).
 //! - [`io::input_caps`] — the board's input model (keypad vs pointer), so a UI
 //!   installs the matching indev without hardcoding the board.
 //!
 //! Exactly one board feature must be enabled: `fire27` (xtensa-esp32) or
 //! `cores3` (xtensa-esp32s3). Radio (`ble`/`wifi`/`wifi-sta`/`coex`), `heap`/
-//! `psram`, `console-serial`, `panic-handler`, and
+//! `psram`, and
 //! `multicore` are orthogonal opt-ins. See the README for the full feature
 //! matrix and usage examples.
 // `no_std` except for host tests: only the hardware-free modules build there
 // (everything touching the chip is gated on `target_os = "none"` below).
 #![cfg_attr(not(test), no_std)]
 // `#[embassy_executor::task]` expands to an associated-type `impl Trait`. Only
-// the two tasks need it — `console::drain_task` and `wifi::sta::wifi_task` — so
-// gating on their features keeps every other build free of an unused-feature
-// warning.
-#![cfg_attr(
-    any(feature = "console-serial", feature = "wifi-sta"),
-    feature(impl_trait_in_assoc_type)
-)]
+// `wifi::sta::wifi_task` needs it, so gating on its feature keeps every other
+// build free of an unused-feature warning.
+#![cfg_attr(feature = "wifi-sta", feature(impl_trait_in_assoc_type))]
 // `PsramSafe` (mem::, `psram` feature) is a Send/Sync-style auto trait with a
 // negative impl. The item is `#[cfg(psram)]`, but cfg stripping happens after
 // parsing, so the syntax is still seen in a psram-free `heap` build — hence the
@@ -43,10 +38,12 @@
 // `PsramSafe`'s negative impl names `Atomic<T>`. A library feature, so unlike
 // the syntax gate above the `psram` cfg suffices.
 #![cfg_attr(feature = "psram", feature(generic_atomic))]
-// Inline asm is still unstable on Xtensa, and two modules use it: `stack` reads
-// the stack pointer on every on-target build, and `board::run_app_core`'s
-// APP-core idle loop (`multicore`) uses `waiti`.
-#![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
+// Inline asm is still unstable on Xtensa; `board::run_app_core`'s APP-core
+// idle loop (`multicore`) uses `waiti`.
+#![cfg_attr(
+    all(target_arch = "xtensa", feature = "multicore"),
+    feature(asm_experimental_arch)
+)]
 
 // Link-only: pins esp-rom-sys to the version esp-hal's code actually needs
 // (esp-hal still under-constrains it to ~0.1 while calling newer APIs). Referenced
@@ -89,13 +86,3 @@ pub use {esp_alloc, esp_hal};
 // crate in the graph, though no path here names it.
 #[cfg(feature = "heap")]
 use esp_bootloader_esp_idf as _;
-
-/// BSP-provided `#[panic_handler]` (opt in with the `panic-handler` feature).
-/// Body is [`io::console::on_panic`]: record the RTC breadcrumb, best-effort
-/// drain the ring over the raw transport, then reset (halt under a debugger).
-/// A consumer that wants its own panic policy simply leaves the feature off.
-#[cfg(feature = "panic-handler")]
-#[panic_handler]
-fn panic(info: &core::panic::PanicInfo) -> ! {
-    crate::io::console::on_panic(info)
-}

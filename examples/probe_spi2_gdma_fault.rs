@@ -148,7 +148,7 @@ async fn main(_spawner: Spawner) {
     let tg0 = TimerGroup::new(p.TIMG0);
     mem::init_heap(HeapProfile::Default);
     esp_rtos::start(AnyTimer::from(tg0.timer0));
-    let _console = shim::init_console(_spawner, board::console_serial(p.USB_DEVICE));
+    shim::init_console(p.USB_DEVICE);
 
     log::info!("#17 SPI2/GDMA fault-termination probe on {}", board::NAME);
     drain().await;

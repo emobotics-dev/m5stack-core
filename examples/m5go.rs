@@ -23,13 +23,13 @@ use embassy_time::{Duration, Timer};
 use m5stack_core::driver::sk6812::{Rgb, Sk6812};
 use static_cell::make_static;
 
-// Panic handler + log/console transport come from the BSP (the panic-handler +
-// console-serial features); the app descriptor is the one line the binary keeps.
+// Logging and the panic print come from `common` (esp-println); the app
+// descriptor is the one line the binary keeps.
 esp_bootloader_esp_idf::esp_app_desc!();
 
 #[esp_rtos::main]
-async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Default);
+async fn main(_spawner: Spawner) {
+    common::boot!(board, Default);
 
     let (mut display, i2c) = board::init_display(board.spi2, board.i2c0).await;
 

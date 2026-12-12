@@ -112,7 +112,7 @@ fn spi2_trans_done_handler() {
         .write(|w| w.trans_done().clear_bit_by_one());
 }
 
-/// Let the BSP console's drain task run between blocking stretches.
+/// Yield to the executor for a moment between blocking steps.
 async fn drain() {
     embassy_time::Timer::after(embassy_time::Duration::from_millis(50)).await;
 }
@@ -124,7 +124,7 @@ async fn main(_spawner: Spawner) {
     let tg0 = TimerGroup::new(p.TIMG0);
     mem::init_heap(HeapProfile::Default);
     esp_rtos::start(AnyTimer::from(tg0.timer0));
-    let _console = shim::init_console(_spawner, board::console_serial(p.USB_DEVICE));
+    shim::init_console(p.USB_DEVICE);
 
     log::info!(
         "#16 GDMA IN_SUC_EOF-vs-TRANS_DONE timing probe on {}",

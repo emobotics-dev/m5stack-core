@@ -34,10 +34,10 @@ const STRIDE: usize = 4096;
 const EXT_PROBE: usize = 256 * 1024;
 
 #[esp_rtos::main]
-async fn main(spawner: Spawner) {
+async fn main(_spawner: Spawner) {
     // DRAM heap only — `init_heap` never touches PSRAM. PSRAM is handed to
     // `psram_split` below instead.
-    common::boot!(spawner, board, Default);
+    common::boot!(board, Default);
 
     log::info!("[psram] split: reserving {} KiB private", RESERVE / 1024);
     let ok = match mem::psram_split(board.psram, RESERVE) {

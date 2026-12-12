@@ -39,13 +39,12 @@ pub mod ui;
 /// Bring the board up: peripherals, pin map, heap, scheduler, console.
 ///
 /// Binds `$board` to the pin map with the console's peripherals already taken
-/// out of it, and keeps the `Console` alive for the enclosing scope. `$profile`
-/// is a [`HeapProfile`](shim::HeapProfile) variant name.
+/// out of it. `$profile` is a [`HeapProfile`](shim::HeapProfile) variant name.
 ///
 /// ```ignore
 /// #[esp_rtos::main]
 /// async fn main(spawner: Spawner) {
-///     common::boot!(spawner, board, Default);
+///     common::boot!(board, Default);
 ///     let (mut display, i2c) = common::board::init_display(board.spi2, board.i2c0).await;
 /// ```
 ///
@@ -60,31 +59,25 @@ pub mod ui;
 /// the BSP would contaminate the result. Being CoreS3-only, they also have no
 /// per-board `cfg` to hide.
 macro_rules! boot {
-    ($spawner:expr, $board:ident, $profile:ident) => {
+    ($board:ident, $profile:ident) => {
         let $board = crate::common::shim::boot_board(crate::common::shim::HeapProfile::$profile);
         esp_rtos::start($board.system.timer0_0);
-        crate::common::boot_console!($spawner, $board);
+        crate::common::boot_console!($board);
     };
-    ($spawner:expr, $board:ident, $profile:ident, idle_hook = $hook:expr) => {
+    ($board:ident, $profile:ident, idle_hook = $hook:expr) => {
         let $board = crate::common::shim::boot_board(crate::common::shim::HeapProfile::$profile);
         esp_rtos::start_with_idle_hook($board.system.timer0_0, $hook);
-        crate::common::boot_console!($spawner, $board);
+        crate::common::boot_console!($board);
     };
 }
 
 /// The per-board half of [`boot!`]. Not called directly.
 macro_rules! boot_console {
-    ($spawner:expr, $board:ident) => {
+    ($board:ident) => {
         #[cfg(feature = "fire27")]
-        let _console = crate::common::shim::init_console(
-            $spawner,
-            crate::common::board::console_serial($board.uart0, $board.uart0_rx, $board.uart0_tx),
-        );
+        crate::common::shim::init_console($board.uart0, $board.uart0_rx, $board.uart0_tx);
         #[cfg(feature = "cores3")]
-        let _console = crate::common::shim::init_console(
-            $spawner,
-            crate::common::board::console_serial($board.usb_device),
-        );
+        crate::common::shim::init_console($board.usb_device);
     };
 }
 

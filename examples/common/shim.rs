@@ -1,32 +1,53 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Per-board logger + heap setup, so the bins read identically. Logging now goes
-//! through the BSP console (`io::console::install`) on both boards — Fire27 over
-//! UART0, CoreS3 over the probe-free USB-Serial-JTAG CDC (#31). The BSP also
-//! provides the `#[panic_handler]` (the `panic-handler` feature) so the bins
-//! carry no panic boilerplate.
+//! Per-board logger + heap setup, so the bins read identically. The examples log
+//! through esp-println on the board's console port and print their own panic:
+//! an application brings its own console (esp32-platform's), which a BSP's
+//! examples do not depend on.
 
-use embassy_executor::Spawner;
-use m5stack_core::io::console::{self, Config, Console, SerialResources};
 use m5stack_core::mem;
 
-/// Bring the BSP console up (`log` backend + transport + drain) and report any
-/// previous-run panic breadcrumb. Replaces the old esp-println / RTT glue.
-/// Call once from main with the chip's serial bundle (see `board::console_serial`).
-pub fn init_console(spawner: Spawner, serial: SerialResources) -> Console {
-    // R8: surface a prior panic ONCE, after the backend is up so it reaches the
-    // console (and the host's `detect_crash` grep).
-    let crumb = console::take_panic_breadcrumb();
-    let console = console::install(
-        spawner,
-        Config {
-            serial: Some(serial),
-            filter: "info",
-        },
-    );
-    if let Some(c) = crumb {
-        log::warn!("{} @ {c}", console::markers::PREV_PANIC);
+/// Log through esp-println on the Fire27's UART0, at the board's console rate.
+#[cfg(feature = "fire27")]
+pub fn init_console(
+    uart0: esp_hal::peripherals::UART0<'static>,
+    rx: esp_hal::gpio::AnyPin<'static>,
+    tx: esp_hal::gpio::AnyPin<'static>,
+) {
+    use esp_hal::uart::{Config, Uart};
+    // esp-println writes UART0's FIFO at whatever rate it runs: set the board's,
+    // and keep the port configured for the rest of the run.
+    let uart = Uart::new(
+        uart0,
+        Config::default().with_baudrate(m5stack_core::board::fire27::CONSOLE_BAUD),
+    )
+    .expect("UART0 takes the console's baud rate")
+    .with_rx(rx)
+    .with_tx(tx);
+    core::mem::forget(uart);
+    esp_println::logger::init_logger(log::LevelFilter::Info);
+}
+
+/// Log through esp-println on the CoreS3's USB-Serial-JTAG.
+#[cfg(feature = "cores3")]
+pub fn init_console(_usb: esp_hal::peripherals::USB_DEVICE<'static>) {
+    esp_println::logger::init_logger(log::LevelFilter::Info);
+}
+
+/// Uptime in ms, which esp-println puts in front of every log line.
+#[unsafe(no_mangle)]
+fn _esp_println_timestamp() -> u64 {
+    esp_hal::time::Instant::now()
+        .duration_since_epoch()
+        .as_millis()
+}
+
+/// Print the panic where the harness looks for it, then stop.
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    esp_println::println!("[PANIC] {info}");
+    loop {
+        core::hint::spin_loop();
     }
-    console
 }
 
 pub use m5stack_core::mem::HeapProfile;

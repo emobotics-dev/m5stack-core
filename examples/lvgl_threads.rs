@@ -197,7 +197,7 @@ extern "C" fn flush_thread(_: *mut c_void) {
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Lvgl);
+    common::boot!(board, Lvgl);
 
     let (dma_rx, dma_tx) = common::ui::dma_bufs();
     #[cfg(feature = "fire27")]

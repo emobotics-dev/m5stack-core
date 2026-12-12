@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`board::fire27::CONSOLE_BAUD`**: the rate the Fire27's console runs UART0 at,
+  1 Mbaud, for the application's console to open it with.
 - **The CoreS3 fetches from flash in QIO, whichever bootloader was written.**
   `board::init` sets the flash chip's QE bit and switches the cache to QIO
   through the ROM, as ESP-IDF's bootloader does; the bootloaders probe-rs and
@@ -24,6 +26,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the pad each time it takes the bus, as `acquire` already did.
 
 ### Removed
+
+- **The console and the panic handler moved to `esp32-platform`**, which knows the
+  chip and not the board: `io::console`, `io::console_line`, `io::console_ring`,
+  `io::console_tap`, `io::console_flush`, `io::panic_crumb`, and the features
+  `console-serial` and `panic-handler` are gone. An application enables
+  `esp32-platform`'s `console` and `panic-handler` features and calls
+  `esp32_platform::console::install(spawner, transport, filter)`, which returns the
+  receive half that `install` returned as `Console { rx }`. The transport is
+  `Transport::Uart0 { uart: board.uart0, tx: board.uart0_tx, rx: board.uart0_rx,
+  baud: board::fire27::CONSOLE_BAUD }` on a Fire27, and
+  `Transport::UsbSerialJtag(board.usb_device)` on a CoreS3. `take_panic_breadcrumb`,
+  `send_line`, `send_record`, `flushed`, `set_tap` and the markers keep their
+  names under `esp32_platform::console`. Without the R9 backstop's
+  `console-serial` feature, a build with no serial calls `console::init(filter)`
+  alone. The examples log through `esp-println`.
 
 - **The HIL harness `m5stack-core-hil` (binary `m5stack-hil`) moved to
   [`esp32-platform`](https://github.com/emobotics-dev/esp32-platform) as `esp32-hil`**,

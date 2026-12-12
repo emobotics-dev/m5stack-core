@@ -35,8 +35,8 @@ use esp_hal::{
 use m5stack_core::board::spi2::CardPresence;
 use static_cell::make_static;
 
-// Panic handler + log/console transport come from the BSP (the panic-handler +
-// console-serial features); the app descriptor is the one line the binary keeps.
+// Logging and the panic print come from `common` (esp-println); the app
+// descriptor is the one line the binary keeps.
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Bounded SD-init attempts — a dead/absent card must never hang the demo.
@@ -104,8 +104,8 @@ where
 }
 
 #[esp_rtos::main]
-async fn main(spawner: Spawner) {
-    common::boot!(spawner, board, Default);
+async fn main(_spawner: Spawner) {
+    common::boot!(board, Default);
 
     // CoreS3: reset/power the panel over I2C before the display init in finish().
     #[cfg(feature = "cores3")]
@@ -224,7 +224,7 @@ async fn main(spawner: Spawner) {
             };
             // `StreamSlice::new` seeks the inner stream to `start`, which also
             // rewinds the position we moved while peeking sector 0.
-            // Per-step logs (the console timestamps each line) show where the time
+            // Per-step logs (esp-println timestamps each line) show where the time
             // goes — mount vs the optional free-space scan vs the root listing.
             log::info!("[sd] mounting FAT volume...");
             match block_device_adapters::StreamSlice::new(bs, start, end).await {

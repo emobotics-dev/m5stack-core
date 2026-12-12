@@ -39,18 +39,17 @@ Exactly one board feature must be enabled. Orthogonal opt-ins:
 | `buttons` | `io::buttons::Buttons` — debounced Fire27 front-panel driver | `async-button` |
 | `heap` | `mem::init_heap` — BSP owns the global heap (DRAM regions + HIL-proven per-board sizes) | `esp-alloc`, `esp-bootloader-esp-idf` |
 | `psram` | external-PSRAM region + checked `psram_box`/`psram_vec` (**implies `heap`**) | (via `heap`) |
-| `console-serial` | the `io::console` serial transport (UART0 / USB-Serial-JTAG); **off** = R9 production backstop (no serial symbols, panic still breadcrumbs + resets) | — |
-| `panic-handler` | BSP-provided `#[panic_handler]` → `io::console::on_panic` (opt in, or supply your own) | — |
 | `multicore` | `board::run_app_core` — park + start the APP core on an esp-rtos `InterruptExecutor` | `esp-rtos` |
 | `serial-cmd` | `io::serial_cmd` HIL command endpoint | — |
 | `search-masks` | masked 1-Wire ROM search | — |
 | `ble`/`wifi`/`wifi-sta`/`coex` | radio (see the radio section) | `embassy-net` (sta) |
 
 A binary built on this BSP can be a thin entry shell: `mem::init_heap` owns the
-heap, `io::console::install` owns logging + the panic breadcrumb, the
-`panic-handler` feature provides `#[panic_handler]`,
-`board::run_app_core` the second core, and `io::input_caps()` the input model —
-so per-board boilerplate stays in the BSP, not the application.
+heap, `board::run_app_core` the second core, and `io::input_caps()` the input
+model — so per-board boilerplate stays in the BSP, not the application. Logging
+and the panic handler are the chip's, not the board's: they come from
+[`esp32-platform`](https://github.com/emobotics-dev/esp32-platform), to which
+the board hands its console port (see [Console](#console)).
 
 ## Modules
 
@@ -370,48 +369,23 @@ An application's descriptor and the identity line it names itself by are
 not the board. This BSP's examples carry a plain esp-idf descriptor
 (`esp_bootloader_esp_idf::esp_app_desc!()`) and print no identity.
 
-### Serial console (`io::console`)
+### Console
 
-The **complete** async logging console for the firmware — both the target-agnostic
-pipeline AND the per-target hardware. No `esp-println`/`esp-backtrace`/RTT.
+The console and the panic handler are `esp32_platform::console`, with the
+features `console` and `panic-handler`: the `log` backend, its filter and line
+format, the drain, the tap, `send_line`/`send_record`, the markers, and the
+breadcrumb a panicked board reports at its next boot. This BSP only hands over
+the port, from `Board::split`:
 
-- **`install(spawner, Config) -> Console`** — the one call: register the `log`
-  backend at a level and (when `Config::serial` is `Some`) build the chip
-  transport (UART0 @ 1 Mbaud on Fire27, USB-Serial-JTAG CDC on CoreS3) + spawn
-  the drain. Returns `Console { rx }` whose RX half feeds `serial_cmd` (log TX +
-  command RX share one port — no debug probe needed). `serial: None` is the R9
-  production backstop. Replaces the old `init`/`setup`/`drain_task`/`enable_async`
-  sequence (still public for advanced use).
-- **`init(spec)`** — an `RUST_LOG`-style filter (`"info"`, or
-  `"info,m5stack_core::io::pps=debug"`) applied per module. The bare directive
-  is the common case and is answered by one relaxed load, so a production
-  `"info"` costs what it did before per-module filtering existed.
-- **`markers`** — `PANIC` / `CONSOLE_DROP` / `CONSOLE_SHED` / `CONSOLE_TRUNC` /
-  `PREV_PANIC`, the **stable** strings
-  the HIL crash detector greps; treat as contract.
-- **`on_panic(&PanicInfo) -> !`** — writes an RTC-persistent breadcrumb
-  (`{file, line, column, message head, message digest}`) *before* a best-effort
-  transport print. It arms the RWDT first, which resets the chip 1 s later even
-  if the print hangs; with a debugger attached it halts instead. Installed for you by the **`panic-handler`** feature.
-- **`take_panic_breadcrumb() -> Option<PanicCrumb>`** — call once at boot, before
-  `install`, and log the result: a previous-run panic survives reset and is
-  reported once as the `PREV_PANIC` line — the cross-transport fault contract,
-  identical on both targets.
-- **`send_line(Arguments)`** — back-pressuring bulk-dump emit (the `:cat`
-  read-back) and the **R10 injection point**: a control crate defines its own
-  `LineSink` trait and the binary forwards to `send_line`, so the trait never
-  enters the BSP. Formatted into the 352 B line buffer like `log!`.
-- **`send_record(&str) -> Result<(), RecordError>`** — one whole line of any
-  length up to the ring, back-pressured, never truncated: for data records (CSV
-  rows, file dumps). `Err` only for a line that cannot fit the ring or holds a
-  CR/LF — nothing is written then.
+| Board | Port | `esp32_platform::console::Transport` |
+|---|---|---|
+| Fire27 | `uart0`, `uart0_tx` (GPIO1), `uart0_rx` (GPIO3), at `board::fire27::CONSOLE_BAUD` (1 Mbaud) | `Uart0 { uart, tx, rx, baud }` |
+| CoreS3 | `usb_device` | `UsbSerialJtag(usb)` |
 
-A `log!` or `send_line` line longer than the 352 B buffer is cut at a character
-boundary and ends in ` [CONSOLE-TRUNC]`.
-
-With the **`console-serial`** feature off (R9), the transport compiles out
-entirely: `log!` is a no-op into the ring, `install` only registers the backend,
-and `on_panic` still breadcrumbs + resets — zero serial surface.
+`io::console` and the features `console-serial` and `panic-handler` are gone
+from this crate: see the [changelog](CHANGELOG.md) for the migration. The
+examples log through `esp-println` and print their own `[PANIC]` line, since a
+BSP, its examples included, does not depend on the platform.
 
 ### Key types
 
@@ -455,9 +429,8 @@ to a single example lives beside that example instead.
 drives esp-hal *below* the BSP, and they are gated behind `ex-probes`.
 
 Every example needs a board aggregate — `ex-fire27` or `ex-cores3`. These turn
-on the library features the examples need (including `panic-handler` and
-`console-serial`, which an application supplies itself); **never enable `ex-*`
-in an application**. They are needed on the command line because
+on the library features the examples need, and the chip and transport of their
+`esp-println`; **never enable `ex-*` in an application**. They are needed on the command line because
 `required-features` can only *gate* an example, never enable anything.
 
 ```bash
@@ -513,12 +486,11 @@ Notes on building:
   the three buttons; CoreS3 splits the FT6336U touch strip into three zones), so
   the `display` bin's readout loop is identical. The `display` bin also queries
   `io::input_caps()` (#32) and logs the board's input model.
-- **Logging goes through the BSP console** (`io::console::install`, the
-  `console-serial` + `panic-handler` features) on both boards — Fire27 over
-  **UART0 @ 1 Mbaud**, CoreS3 over the **probe-free USB-Serial-JTAG CDC**. No
-  `esp-println`/`esp-backtrace`/RTT; the bins carry no panic boilerplate (the BSP
-  provides `#[panic_handler]`). A panic is recoverable across reset
-  via the RTC breadcrumb (logged once at next boot as `[bc] previous panic`).
+- **Logging goes through `esp-println`** (`common::shim`) on the board's console
+  port: Fire27 over **UART0 @ 1 Mbaud**, CoreS3 over the **probe-free
+  USB-Serial-JTAG CDC**, each line timestamped. A panic prints one `[PANIC]`
+  line and halts. An application uses esp32-platform's console instead, which
+  also resets after a panic and reports it at the next boot.
 - **The sensor/peripheral demos all render through one `common::draw_panel`**
   (a cyan board/title header + body lines) so they look alike, and each shows
   everything it has *on screen* — not just the console (`onewire` displays the
@@ -574,16 +546,15 @@ Notes:
   "usr-stuck" after the first frame; a descriptor-backed DMA bus avoids it);
   CoreS3 drives SPI2 on GPIO36/37 over GDMA, with the panel reset via the AW9523
   expander and the backlight via the AXP2101 (no GPIO reset/backlight pins).
-- **Logging is the BSP console on both boards** (`io::console`, no probe). Read
+- **Logging is `esp-println` on both boards** (no probe). Read
   it over the serial port — Fire27 at **1 Mbaud**, CoreS3 on the USB-Serial-JTAG
   CDC port, never RTT. Prefer the harness
   ([`tools/README.md`](tools/README.md)) over flashing and monitoring by hand:
   it owns the port for the whole run, so it does not lose the boot the way an
   attach-after-reset does. **Never emit a per-frame
-  log stream** over the console — an undrained UART/CDC back-pressures the ring
-  and can stall the render loop (HIL-confirmed at oxivgl Trace level); keep the
-  LVGL demo at `Info`. A panic is reported once at the *next* boot as the
-  `[bc] previous panic` breadcrumb line, so a crash is never silently lost.
+  log stream** over the console — every line is written synchronously, so a
+  stream of them stalls the render loop (HIL-confirmed at oxivgl Trace level);
+  keep the LVGL demo at `Info`.
 - `oxivgl-sys` downloads and compiles LVGL 9.5 at build time, so this example
   needs network access, the target C compiler (`xtensa-esp32{,s3}-elf-gcc`) and
   `libclang` for `bindgen` (with `BINDGEN_EXTRA_CLANG_ARGS` pointing at the
