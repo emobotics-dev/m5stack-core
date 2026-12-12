@@ -416,17 +416,26 @@ mod devices {
     /// served in arrival order and neither can monopolise the bus.
     pub struct FairSpiDevice<D> {
         inner: D,
-        /// Apply the pending display DC level after taking the permit. Set only
-        /// for the display: doing it for the card would drive GPIO35 as an
-        /// output while the card is being read.
-        applies_dc: bool,
+        gpio35: Gpio35Use,
+    }
+
+    /// What a device does with the CoreS3's GPIO35, MISO and display DC in one
+    /// pad, once it holds the permit. Nothing on the Fire27.
+    #[derive(Clone, Copy)]
+    enum Gpio35Use {
+        /// Not on the shared pad: the display-only path drives DC as an `Output`.
+        Untouched,
+        /// Drive the recorded DC level: the shared display.
+        DisplayDc,
+        /// Hand the pad back to MISO, which a panel transfer left driven.
+        CardMiso,
     }
 
     impl<D> FairSpiDevice<D> {
         pub fn new(inner: D) -> Self {
             Self {
                 inner,
-                applies_dc: false,
+                gpio35: Gpio35Use::Untouched,
             }
         }
 
@@ -434,7 +443,15 @@ mod devices {
         pub fn new_display(inner: D) -> Self {
             Self {
                 inner,
-                applies_dc: true,
+                gpio35: Gpio35Use::DisplayDc,
+            }
+        }
+
+        /// The card's device: reads through GPIO35 on CoreS3.
+        pub fn new_card(inner: D) -> Self {
+            Self {
+                inner,
+                gpio35: Gpio35Use::CardMiso,
             }
         }
     }
@@ -490,11 +507,13 @@ mod devices {
             // DC is part of the display's turn on the bus, not something that
             // may happen while another master holds it.
             #[cfg(feature = "cores3")]
-            if self.applies_dc {
-                crate::board::cores3::apply_pending_dc();
+            match self.gpio35 {
+                Gpio35Use::DisplayDc => crate::board::cores3::apply_pending_dc(),
+                Gpio35Use::CardMiso => crate::board::cores3::gpio35_disable_output(),
+                Gpio35Use::Untouched => {}
             }
             #[cfg(not(feature = "cores3"))]
-            let _ = self.applies_dc;
+            let _ = self.gpio35;
             let r = self.inner.transaction(operations).await;
             let total = queued.elapsed();
             if total.as_millis() > 100 {
@@ -640,7 +659,7 @@ mod devices {
         /// configuration this change exists to remove, reachable through the
         /// path the module docs recommend for compatibility.
         pub fn into_inner(self) -> FairSpiDevice<CardSpiDevice<PresenceCs<CS>>> {
-            FairSpiDevice::new(SpiDeviceWithConfig::new(
+            FairSpiDevice::new_card(SpiDeviceWithConfig::new(
                 self.bus,
                 self.cs,
                 sd_init_config(),
@@ -966,10 +985,10 @@ mod devices {
             // re-checks when a second bus user appears.
             //
             // `new`, NOT `new_display`: on THIS path DC is the real `Output`
-            // above, driven directly by `SpiInterface`. `new_display` sets
-            // `applies_dc`, which re-drives GPIO35 from `Gpio35Dc`'s recorded
-            // level on every transaction — and that recorder is only written by
-            // the shared path's `Gpio35Dc`, which this path never constructs. It
+            // above, driven directly by `SpiInterface`. `new_display` re-drives
+            // GPIO35 from `Gpio35Dc`'s recorded level on every transaction —
+            // and that recorder is only written by the shared path's
+            // `Gpio35Dc`, which this path never constructs. It
             // therefore stays at its initial value forever and pins DC to one
             // level, so every init command is clocked in as data and the panel
             // never comes up: black screen, while flush ops still count.

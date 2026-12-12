@@ -15,6 +15,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the cache runs at, and the `display` example prints it. The Fire27 is
   unchanged: its ESP32 needs other cache calls, and no Fire27 is on the rig.
 
+### Fixed
+
+- **CoreS3: the card reads again after a panel draw, through `PreparedCard::into_inner`.**
+  A display transfer leaves GPIO35, MISO and DC in one pad, driven as DC. The
+  card device from `into_inner` never handed it back, so every read after the
+  first draw timed out (the `sd` example: CMD17, no response). It now releases
+  the pad each time it takes the bus, as `acquire` already did.
+
 ### Removed
 
 - **The HIL harness `m5stack-core-hil` (binary `m5stack-hil`) moved to
