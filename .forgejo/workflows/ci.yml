@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # CI: build m5stack-core lib + examples for ESP32 and ESP32-S3.
 #
-# Runs inside ghcr.io/emobotics-dev/ci-images/esp-ci:v9, the CI image every ESP repo
+# Runs inside ghcr.io/emobotics-dev/ci-images/esp-ci:v10, the CI image every ESP repo
 # shares (emobotics/ci-images): the `esp` toolchain 1.100.0.0 for both boards, esp-clang,
 # esp-llvm's ld.lld (named as the Xtensa linker through CARGO_TARGET_<TRIPLE>_LINKER),
 # libclang for bindgen, coverage tools and Miri. The image exports that environment, so
@@ -61,7 +61,7 @@ jobs:
   fire27-lib:
     name: fire27 lib
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -102,7 +102,7 @@ jobs:
   fire27-full:
     name: fire27 all features
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -116,7 +116,7 @@ jobs:
   fire27-examples:
     name: fire27 examples
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -153,7 +153,7 @@ jobs:
   cores3-lib:
     name: cores3 lib
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -165,7 +165,7 @@ jobs:
   cores3-full:
     name: cores3 all features
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -179,7 +179,7 @@ jobs:
   cores3-examples:
     name: cores3 examples
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -217,7 +217,7 @@ jobs:
   host:
     name: host crates
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -238,7 +238,7 @@ jobs:
   fmt:
     name: rustfmt
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -250,7 +250,7 @@ jobs:
   miri:
     name: miri (host crates)
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -291,7 +291,7 @@ jobs:
       - miri
       - fmt
     runs-on: [rust, esp32]
-    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v9
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
     steps:
       - name: Verify every leg succeeded
         env:
