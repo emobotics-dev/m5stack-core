@@ -38,6 +38,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   4000 mV it sets 1500 mA; in between the limit stays. Each change logs
   `PMIC: VBUS input limit <mA> mA (charge done <bool>, batt <mV> mV)`. The
   policy is `io::pmic::InputLimitPolicy`, host-tested.
+- **The CoreS3's backlight is off from `board::init` on**, until the application
+  lights it (`board::cores3::set_backlight`), as the display examples do once
+  they hold a frame. The PMIC keeps DLDO1 on across an ESP reset, so a headless
+  image showed the previous image's half-drawn frame, lit, and the idle board
+  looked crashed.
 - **`SystemResources` hands out RSA, SHA, and the TRNG's RNG and ADC1**
   (`trng: TrngResources`), on both boards. `Board::split` takes every
   peripheral, so an application that needed one of them could not use `split`,

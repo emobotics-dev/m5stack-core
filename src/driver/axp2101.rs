@@ -98,7 +98,7 @@ const TS_EXTERNAL_INPUT_BIT: u8 = 0x10;
 /// REG 0x64: the charger's constant-voltage target: 1 = 4.0 V .. 5 = 4.4 V, 0 reserved.
 const REG_CHARGE_VOLTAGE: u8 = 0x64;
 const CHARGE_VOLTAGE_4V2: u8 = 3;
-/// REG 0x90 bits 0-5: ALDO1-4 and BLDO1-2 on; bit 7 (DLDO1, the backlight) is the caller's.
+/// REG 0x90 bits 0-5: ALDO1-4 and BLDO1-2 on. Bit 7, DLDO1 (the backlight), starts off.
 const ALDO_BLDO_EN_BITS: u8 = 0x3F;
 /// REG 0x92-0x95: ALDO1-4 voltage, (mV - 500) / 100.
 const REG_ALDO1_VOL: u8 = 0x92;
@@ -122,7 +122,7 @@ const CORES3_POWER_PATH: [(u8, RegisterUpdate); 9] = [
     (REG_ALDO1_VOL + 1, |_| aldo_code(1)),
     (REG_ALDO1_VOL + 2, |_| aldo_code(2)),
     (REG_ALDO1_VOL + 3, |_| aldo_code(3)),
-    (REG_LDO_EN, |v| v | ALDO_BLDO_EN_BITS),
+    (REG_LDO_EN, |v| (v | ALDO_BLDO_EN_BITS) & !DLDO1_EN_BIT),
     (REG_TS_PIN_CTRL, |v| v | TS_EXTERNAL_INPUT_BIT),
 ];
 
@@ -292,6 +292,9 @@ impl Axp2101Driver {
     /// - ALDO1-4 and BLDO1-2 on, ALDO1 at 1.8 V and ALDO2-4 at 3.3 V: the audio amplifier,
     ///   the microphone ADC, the camera and the SD card are powered, as M5Unified powers
     ///   them, so a device on the internal bus answers as it does under the vendor's code.
+    /// - The backlight (DLDO1) off. The PMIC keeps it across an ESP reset, so an image that
+    ///   never draws showed the previous image's half-drawn frame, lit, and read as crashed.
+    ///   An image with a display lights it once it holds a frame ([`set_dldo1`](Self::set_dldo1)).
     /// - TS as an external input. On this board TS senses the 5 V bus, not a battery
     ///   thermistor; as a temperature input the charger can take the bus voltage for a
     ///   cold battery and stop charging, depending on the chip's EFUSE default.
