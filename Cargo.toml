@@ -318,6 +318,11 @@ path = "examples/probe_pmic_init.rs"
 required-features = ["ex-probes", "ex-cores3"]
 
 [[example]]
+name = "probe_power_path"
+path = "examples/probe_power_path.rs"
+required-features = ["ex-probes", "ex-cores3"]
+
+[[example]]
 name = "probe_pps"
 path = "examples/probe_pps.rs"
 required-features = ["ex-probes"]
