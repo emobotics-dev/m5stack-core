@@ -370,7 +370,7 @@ portable-atomic       = "1.15"
 # The examples are applications: the QIO raise, PSRAM, the second core's executor
 # and the RTC watchdog are the chip's, esp32-platform's. Their console stays
 # esp-println: probes that block their executor would starve the platform's drain.
-esp32-platform        = { git = "https://github.com/emobotics-dev/esp32-platform.git", rev = "b4e7c55616dd979122ad554720afe79c779fcce1", features = ["flash", "heap", "psram", "app-core", "watchdog", "aes"] }
+esp32-platform        = { git = "https://github.com/emobotics-dev/esp32-platform.git", rev = "e9345534b333d75cdda201bcdd17b445aa276443", features = ["flash", "heap", "psram", "app-core", "watchdog", "aes"] }
 # The examples' log backend and panic print.
 esp-println           = { version = "0.18", default-features = false, features = ["critical-section", "log-04", "timestamp"] }
 oxivgl               = { workspace = true }
