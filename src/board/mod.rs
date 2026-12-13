@@ -54,7 +54,11 @@ pub fn init() -> Peripherals {
     let mut p =
         esp_hal::init(esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()));
     #[cfg(feature = "cores3")]
-    cores3::configure_power_path(p.I2C0.reborrow(), p.GPIO12.reborrow(), p.GPIO11.reborrow());
+    cores3::configure_power_path_borrowed(
+        p.I2C0.reborrow(),
+        p.GPIO12.reborrow(),
+        p.GPIO11.reborrow(),
+    );
     p
 }
 
