@@ -67,32 +67,63 @@ const AXP2101_ADDR: u8 = 0x34;
 
 /// The power path, DCDC1 at 3.1 V first among it: at the PMIC's power-on 3.3 V, its
 /// over-voltage cut has switched idle CoreS3s off. [`crate::board::init`] runs it; an image
-/// that skips `init` calls it first, on the PMIC's bus: I2C0, SDA GPIO12, SCL GPIO11.
-pub fn configure_power_path(i2c0: I2C0<'_>, sda: GPIO12<'_>, scl: GPIO11<'_>) {
-    let i2c = I2c::new(
-        i2c0,
-        I2cConfig::default().with_frequency(Rate::from_khz(400)),
-    );
-    let result = match i2c {
-        Ok(i2c) => {
-            let mut i2c = i2c.with_sda(sda).with_scl(scl);
-            configure_cores3_power_path_blocking(&mut i2c, AXP2101_ADDR)
-        }
-        Err(e) => {
-            error!("AXP2101 power-path setup: I2C0 config rejected: {:?}", e);
-            return;
-        }
-    };
-    if let Err(e) = result {
+/// that skips `init` and [`Board::split`] calls this first and [`SysI2c::start`]s the bus it
+/// returns, so its CoreS3 gets the input limit too.
+#[must_use = "start the bus, or the VBUS input limit never runs"]
+pub fn configure_power_path(
+    i2c0: I2C0<'static>,
+    sda: GPIO12<'static>,
+    scl: GPIO11<'static>,
+) -> SysI2c {
+    let mut bus = SysI2c::new(i2c0, sda, scl);
+    set_power_path(&mut bus.0);
+    bus
+}
+
+/// [`configure_power_path`] on a borrowed bus, for [`crate::board::init`].
+pub(crate) fn configure_power_path_borrowed(i2c0: I2C0<'_>, sda: GPIO12<'_>, scl: GPIO11<'_>) {
+    set_power_path(&mut sys_i2c(i2c0, sda, scl));
+}
+
+fn set_power_path(i2c: &mut I2c<'_, Blocking>) {
+    if let Err(e) = configure_cores3_power_path_blocking(i2c, AXP2101_ADDR) {
         error!("AXP2101 power-path setup failed: {:?}", e);
     }
 }
+
+fn sys_i2c<'d>(i2c0: I2C0<'d>, sda: GPIO12<'d>, scl: GPIO11<'d>) -> I2c<'d, Blocking> {
+    I2c::new(
+        i2c0,
+        I2cConfig::default()
+            .with_frequency(Rate::from_khz(400))
+            // 1 ms: the PPS holds SCL 100-200 us for a read (see fire27).
+            .with_timeout(BusTimeout::BusCycles(400))
+            // Bound async transactions: without a software timeout the
+            // deadline is None, so a stuck/NACKing transaction loops
+            // forever in esp-hal's `check_all_commands_done` yield_now
+            // spin. On an InterruptExecutor that spin pins the core,
+            // masking the very completion IRQ that would end it — the
+            // whole executor wedges (HIL-proven on S3, 2026-06-02). A
+            // finite deadline makes a stuck op return Err instead.
+            .with_software_timeout(SoftwareTimeout::Transaction(
+                esp_hal::time::Duration::from_millis(25),
+            )),
+    )
+    .expect("I2C0 init failed")
+    .with_sda(sda)
+    .with_scl(scl)
+}
+
 /// The internal I2C bus, blocking, until [`SysI2c::start`] shares it. Starting
 /// it is the only way to it, so no image uses the bus without the input-limit
 /// task beside it.
 pub struct SysI2c(I2c<'static, Blocking>);
 
 impl SysI2c {
+    fn new(i2c0: I2C0<'static>, sda: GPIO12<'static>, scl: GPIO11<'static>) -> Self {
+        Self(sys_i2c(i2c0, sda, scl))
+    }
+
     /// Share the bus, async on this core, and start the PMIC's VBUS input-limit
     /// task on this core's executor: once a second it sets the limit the cell's
     /// state asks for ([`InputLimitPolicy`]) and logs each change as
@@ -516,28 +547,7 @@ impl Board {
             card_cs: AnyPin::from(peripherals.GPIO4),
         };
 
-        let i2c0 = SysI2c(
-            I2c::new(
-                peripherals.I2C0,
-                I2cConfig::default()
-                    .with_frequency(Rate::from_khz(400))
-                    // 1 ms: the PPS holds SCL 100-200 us for a read (see fire27).
-                    .with_timeout(BusTimeout::BusCycles(400))
-                    // Bound async transactions: without a software timeout the
-                    // deadline is None, so a stuck/NACKing transaction loops
-                    // forever in esp-hal's `check_all_commands_done` yield_now
-                    // spin. On an InterruptExecutor that spin pins the core,
-                    // masking the very completion IRQ that would end it — the
-                    // whole executor wedges (HIL-proven on S3, 2026-06-02). A
-                    // finite deadline makes a stuck op return Err instead.
-                    .with_software_timeout(SoftwareTimeout::Transaction(
-                        esp_hal::time::Duration::from_millis(25),
-                    )),
-            )
-            .expect("I2C0 init failed")
-            .with_sda(AnyPin::from(peripherals.GPIO12))
-            .with_scl(AnyPin::from(peripherals.GPIO11)),
-        );
+        let i2c0 = SysI2c::new(peripherals.I2C0, peripherals.GPIO12, peripherals.GPIO11);
 
         let tg0 = TimerGroup::new(peripherals.TIMG0);
         let tg1 = TimerGroup::new(peripherals.TIMG1);
