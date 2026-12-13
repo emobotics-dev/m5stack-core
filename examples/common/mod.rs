@@ -45,7 +45,7 @@ pub mod ui;
 /// #[esp_rtos::main]
 /// async fn main(spawner: Spawner) {
 ///     common::boot!(board, Default);
-///     let (mut display, i2c) = common::board::init_display(board.spi2, board.i2c0).await;
+///     let (mut display, i2c) = common::board::init_display(board.spi2, board.i2c0, spawner).await;
 /// ```
 ///
 /// Which serial the console gets is the one thing that genuinely differs per

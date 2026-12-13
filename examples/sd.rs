@@ -104,13 +104,16 @@ where
 }
 
 #[esp_rtos::main]
-async fn main(_spawner: Spawner) {
+async fn main(spawner: Spawner) {
     common::boot!(board, Default);
 
+    // Only the CoreS3 starts its I2C bus here.
+    #[cfg(feature = "fire27")]
+    let _ = spawner;
     // CoreS3: reset/power the panel over I2C before the display init in finish().
     #[cfg(feature = "cores3")]
     {
-        let i2c = common::board::init_i2c_shared(board.i2c0);
+        let i2c = common::board::init_i2c_shared(board.i2c0, spawner);
         m5stack_core::board::cores3::power_display_reset(i2c).await;
         // This example's display comes up later, in `finish()`; it has no frame
         // to protect, so it takes the light straight away.

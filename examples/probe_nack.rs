@@ -64,7 +64,7 @@ async fn nack_flood(i2c: &'static SharedI2cBus) {
                 .await
         };
         let n = NACK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-        if n % 200 == 0 {
+        if n.is_multiple_of(200) {
             log::warn!(
                 "nack_flood: {} async NACKs to 0x{:02x} (last err = {:?})",
                 n,
@@ -125,7 +125,7 @@ async fn main(spawner: Spawner) {
 
     // --- I²C: into_async() runs HERE on PRO → completion IRQ binds PRO (same
     //     core + level 1 as RWBLE). This is the #10 mis-binding, on purpose. ---
-    let i2c = board::init_i2c_shared(board.i2c0);
+    let i2c = board::init_i2c_shared(board.i2c0, spawner);
     spawner.spawn(nack_flood(i2c).expect("spawn nack_flood"));
     spawner.spawn(heartbeat().expect("spawn heartbeat"));
     log::info!(

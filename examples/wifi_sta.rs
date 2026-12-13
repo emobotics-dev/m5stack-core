@@ -47,7 +47,7 @@ async fn main(spawner: Spawner) {
         None => log::info!("WiFi disabled (set WIFI_SSID/WIFI_PASSWORD to enable)"),
     }
 
-    let (mut display, _i2c) = board::init_display(board.spi2, board.i2c0).await;
+    let (mut display, _i2c) = board::init_display(board.spi2, board.i2c0, spawner).await;
 
     let strip_buf: &'static mut [u8; STRIP_BYTES] = make_static!([0u8; STRIP_BYTES]);
 

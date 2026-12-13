@@ -48,14 +48,18 @@ use esp_hal::{
     timer::{AnyTimer, timg::TimerGroup},
 };
 
+use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
+use static_cell::StaticCell;
 
 use crate::board::spi2::Spi2Resources;
-use crate::board::{SoftwareInterrupts, SystemResources};
+use crate::board::{SoftwareInterrupts, SystemResources, TrngResources};
 use crate::driver::aw9523b::{Aw9523bDriver, Aw9523bError, Aw9523bResources};
 use crate::driver::axp2101::{
-    Axp2101Driver, Axp2101Error, PowerReasons, configure_cores3_power_path_blocking,
+    Axp2101Driver, Axp2101Error, InputCurrentLimit, PowerReasons,
+    configure_cores3_power_path_blocking,
 };
+use crate::io::pmic::{InputLimit, InputLimitPolicy};
 use crate::io::shared_i2c::SharedI2cBus;
 
 /// AXP2101 PMIC I2C address on CoreS3.
@@ -83,6 +87,74 @@ pub fn configure_power_path(i2c0: I2C0<'_>, sda: GPIO12<'_>, scl: GPIO11<'_>) {
         error!("AXP2101 power-path setup failed: {:?}", e);
     }
 }
+/// The internal I2C bus, blocking, until [`SysI2c::start`] shares it. Starting
+/// it is the only way to it, so no image uses the bus without the input-limit
+/// task beside it.
+pub struct SysI2c(I2c<'static, Blocking>);
+
+impl SysI2c {
+    /// Share the bus, async on this core, and start the PMIC's VBUS input-limit
+    /// task on this core's executor: once a second it sets the limit the cell's
+    /// state asks for ([`InputLimitPolicy`]) and logs each change as
+    /// `PMIC: VBUS input limit`. Call it on the core that is to own the bus's
+    /// interrupt, with a spawner of that core's executor.
+    pub fn start(self, spawner: Spawner) -> &'static SharedI2cBus {
+        static BUS: StaticCell<SharedI2cBus> = StaticCell::new();
+        let bus: &'static SharedI2cBus = BUS.init(SharedI2cBus::new(self.0.into_async()));
+        spawner.spawn(follow_charge_task(bus).expect("one SysI2c, so one spawn"));
+        bus
+    }
+}
+
+/// How often the input-limit task reads the cell's state.
+const CHARGE_POLL: Duration = Duration::from_secs(1);
+
+#[embassy_executor::task]
+async fn follow_charge_task(i2c: &'static SharedI2cBus) -> ! {
+    follow_charge(i2c).await
+}
+
+/// Set the VBUS input limit the cell's state asks for, once per [`CHARGE_POLL`].
+async fn follow_charge(i2c: &'static SharedI2cBus) -> ! {
+    let mut pmic = Axp2101Driver::new(i2c, AXP2101_ADDR);
+    if let Err(e) = pmic.enable_battery_adc().await {
+        warn!("PMIC: battery ADC not enabled: {:?}", e);
+    }
+    let mut policy = InputLimitPolicy::new();
+    loop {
+        match charge_state(&mut pmic).await {
+            Ok((done, mv)) => {
+                if let Some(limit) = policy.next(done, mv) {
+                    let ma = limit.milliamps();
+                    match pmic.set_input_current_limit(register_limit(limit)).await {
+                        Ok(()) => {
+                            policy.applied(limit);
+                            info!(
+                                "PMIC: VBUS input limit {} mA (charge done {}, batt {} mV)",
+                                ma, done, mv
+                            );
+                        }
+                        Err(e) => warn!("PMIC: VBUS input limit {} mA not set: {:?}", ma, e),
+                    }
+                }
+            }
+            Err(e) => warn!("PMIC: charge state not read: {:?}", e),
+        }
+        Timer::after(CHARGE_POLL).await;
+    }
+}
+
+async fn charge_state(pmic: &mut Axp2101Driver) -> Result<(bool, u16), Axp2101Error> {
+    Ok((pmic.charge_done().await?, pmic.battery_voltage_mv().await?))
+}
+
+const fn register_limit(limit: InputLimit) -> InputCurrentLimit {
+    match limit {
+        InputLimit::CellSupplies => InputCurrentLimit::Ma100,
+        InputLimit::UsbSupplies => InputCurrentLimit::Ma1500,
+    }
+}
+
 /// Display backlight rail: AXP2101 DLDO1 @ 3.3 V.
 const BACKLIGHT_MV: u16 = 3300;
 
@@ -383,12 +455,12 @@ pub struct Board {
     /// Internal I2C bus (SDA=GPIO12, SCL=GPIO11) shared by the AXP2101 PMIC
     /// (0x34), AW9523B expander (0x58) and FT6336U touch (0x38).
     ///
-    /// Returned BLOCKING: defer `into_async()` to the core that runs the I2C
-    /// tasks — `into_async()` binds the I2C peripheral IRQ to the calling
-    /// core, and on a BLE app it must stay off the core running RWBLE's
-    /// level-1 IRQ (cumulative IRQ blocking otherwise desyncs the BLE
-    /// controller blob and wedges that core's executor).
-    pub i2c0: I2c<'static, Blocking>,
+    /// Returned BLOCKING: [`SysI2c::start`] it on the core that runs the I2C
+    /// tasks. It binds the I2C peripheral IRQ to the calling core, and on a BLE
+    /// app that must stay off the core running RWBLE's level-1 IRQ (cumulative
+    /// IRQ blocking otherwise desyncs the BLE controller blob and wedges that
+    /// core's executor).
+    pub i2c0: SysI2c,
     pub bt: BT<'static>,
     pub wifi: WIFI<'static>,
     /// USB-Serial-JTAG — the console, and serial-cmd
@@ -444,31 +516,39 @@ impl Board {
             card_cs: AnyPin::from(peripherals.GPIO4),
         };
 
-        let i2c0 = I2c::new(
-            peripherals.I2C0,
-            I2cConfig::default()
-                .with_frequency(Rate::from_khz(400))
-                // 1 ms: the PPS holds SCL 100-200 us for a read (see fire27).
-                .with_timeout(BusTimeout::BusCycles(400))
-                // Bound async transactions: without a software timeout the
-                // deadline is None, so a stuck/NACKing transaction loops
-                // forever in esp-hal's `check_all_commands_done` yield_now
-                // spin. On an InterruptExecutor that spin pins the core,
-                // masking the very completion IRQ that would end it — the
-                // whole executor wedges (HIL-proven on S3, 2026-06-02). A
-                // finite deadline makes a stuck op return Err instead.
-                .with_software_timeout(SoftwareTimeout::Transaction(
-                    esp_hal::time::Duration::from_millis(25),
-                )),
-        )
-        .expect("I2C0 init failed")
-        .with_sda(AnyPin::from(peripherals.GPIO12))
-        .with_scl(AnyPin::from(peripherals.GPIO11));
+        let i2c0 = SysI2c(
+            I2c::new(
+                peripherals.I2C0,
+                I2cConfig::default()
+                    .with_frequency(Rate::from_khz(400))
+                    // 1 ms: the PPS holds SCL 100-200 us for a read (see fire27).
+                    .with_timeout(BusTimeout::BusCycles(400))
+                    // Bound async transactions: without a software timeout the
+                    // deadline is None, so a stuck/NACKing transaction loops
+                    // forever in esp-hal's `check_all_commands_done` yield_now
+                    // spin. On an InterruptExecutor that spin pins the core,
+                    // masking the very completion IRQ that would end it — the
+                    // whole executor wedges (HIL-proven on S3, 2026-06-02). A
+                    // finite deadline makes a stuck op return Err instead.
+                    .with_software_timeout(SoftwareTimeout::Transaction(
+                        esp_hal::time::Duration::from_millis(25),
+                    )),
+            )
+            .expect("I2C0 init failed")
+            .with_sda(AnyPin::from(peripherals.GPIO12))
+            .with_scl(AnyPin::from(peripherals.GPIO11)),
+        );
 
         let tg0 = TimerGroup::new(peripherals.TIMG0);
         let tg1 = TimerGroup::new(peripherals.TIMG1);
         let system = SystemResources {
             aes: peripherals.AES,
+            rsa: peripherals.RSA,
+            sha: peripherals.SHA,
+            trng: TrngResources {
+                rng: peripherals.RNG,
+                adc1: peripherals.ADC1,
+            },
             sw_int: SoftwareInterrupts {
                 intr2: peripherals.FROM_CPU_INTR2,
                 intr3: peripherals.FROM_CPU_INTR3,

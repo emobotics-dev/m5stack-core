@@ -98,7 +98,7 @@ async fn main(spawner: Spawner) {
     #[cfg(feature = "fire27")]
     let (dbus, input) = board::lvgl_bringup(board.spi2, board.buttons, dma_rx, dma_tx).await;
     #[cfg(feature = "cores3")]
-    let (dbus, i2c) = board::lvgl_bringup(board.spi2, board.i2c0, dma_rx, dma_tx).await;
+    let (dbus, i2c) = board::lvgl_bringup(board.spi2, board.i2c0, spawner, dma_rx, dma_tx).await;
     // CoreS3: the bottom-strip touch buttons (keypad source), on the same bus.
     #[cfg(feature = "cores3")]
     let input = board::Input::new(i2c);

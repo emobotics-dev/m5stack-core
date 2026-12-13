@@ -28,9 +28,12 @@
 // (everything touching the chip is gated on `target_os = "none"` below).
 #![cfg_attr(not(test), no_std)]
 // `#[embassy_executor::task]` expands to an associated-type `impl Trait`. Only
-// `wifi::sta::wifi_task` needs it, so gating on its feature keeps every other
-// build free of an unused-feature warning.
-#![cfg_attr(feature = "wifi-sta", feature(impl_trait_in_assoc_type))]
+// `wifi::sta::wifi_task` and the CoreS3's input-limit task need it, so gating on
+// their features keeps every other build free of an unused-feature warning.
+#![cfg_attr(
+    any(feature = "wifi-sta", all(feature = "cores3", target_os = "none")),
+    feature(impl_trait_in_assoc_type)
+)]
 // Link-only: pins esp-rom-sys to the version esp-hal's code actually needs
 // (esp-hal still under-constrains it to ~0.1 while calling newer APIs). Referenced
 // here so the pin in Cargo.toml survives `cargo package` rather than being

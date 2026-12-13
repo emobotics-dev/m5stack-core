@@ -259,7 +259,7 @@ async fn main(spawner: Spawner) {
     #[cfg(feature = "fire27")]
     let (dbus, _input) = board::lvgl_bringup(board.spi2, board.buttons, dma_rx, dma_tx).await;
     #[cfg(feature = "cores3")]
-    let (dbus, _i2c) = board::lvgl_bringup(board.spi2, board.i2c0, dma_rx, dma_tx).await;
+    let (dbus, _i2c) = board::lvgl_bringup(board.spi2, board.i2c0, spawner, dma_rx, dma_tx).await;
     DRIVER
         .try_send(metrics::Counted(common::ui::DisplayDriver::new(dbus)))
         .ok();

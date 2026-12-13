@@ -47,10 +47,10 @@ fn get_setpoint() -> PpsSetpoint {
 }
 
 #[esp_rtos::main]
-async fn main(_spawner: Spawner) {
+async fn main(spawner: Spawner) {
     common::boot!(board, Default);
 
-    let i2c = common::board::init_i2c_shared(board.i2c0);
+    let i2c = common::board::init_i2c_shared(board.i2c0, spawner);
 
     log::info!("probe_pps: driving pps_loop at 0x35 (no module needed)");
 

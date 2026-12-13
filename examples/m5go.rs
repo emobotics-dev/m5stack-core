@@ -29,10 +29,10 @@ use static_cell::make_static;
 esp_bootloader_esp_idf::esp_app_desc!();
 
 #[esp_rtos::main]
-async fn main(_spawner: Spawner) {
+async fn main(spawner: Spawner) {
     common::boot!(board, Default);
 
-    let (mut display, i2c) = board::init_display(board.spi2, board.i2c0).await;
+    let (mut display, i2c) = board::init_display(board.spi2, board.i2c0, spawner).await;
 
     let strip_buf: &'static mut [u8; STRIP_BYTES] = make_static!([0u8; STRIP_BYTES]);
 

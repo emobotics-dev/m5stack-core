@@ -20,7 +20,7 @@ mod common;
 use embassy_executor::Spawner;
 
 use embassy_time::{Duration, Timer};
-use esp_hal::{Blocking, i2c::master::I2c};
+use m5stack_core::io::shared_i2c::SharedI2cBus;
 use portable_atomic::{AtomicU32, Ordering};
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -43,21 +43,33 @@ const DCDC1_3V1_CODE: u8 = ((3100u16 - 1500) / 100) as u8;
 const DCDC1_3V0_CODE: u8 = ((3000u16 - 1500) / 100) as u8;
 const DCDC1_CODE_BITS: u8 = 0x1F;
 
-fn read(i2c: &mut I2c<'_, Blocking>, reg: u8) -> u8 {
+async fn read(i2c: &SharedI2cBus, reg: u8) -> u8 {
     let mut buf = [0u8; 1];
-    i2c.write_read(AXP2101, &[reg], &mut buf)
+    i2c.lock()
+        .await
+        .write_read_async(AXP2101, &[reg], &mut buf)
+        .await
         .expect("AXP2101 answers");
     buf[0]
 }
 
-#[esp_rtos::main]
-async fn main(_spawner: Spawner) {
-    common::boot!(board, Default);
-    let mut i2c = board.i2c0;
+async fn write(i2c: &SharedI2cBus, reg: u8, value: u8) {
+    i2c.lock()
+        .await
+        .write_async(AXP2101, &[reg, value])
+        .await
+        .expect("AXP2101 takes the write");
+}
 
-    let dcdc1_reg = read(&mut i2c, REG_DCDC1_VOL);
+#[esp_rtos::main]
+async fn main(spawner: Spawner) {
+    common::boot!(board, Default);
+    // The input-limit task it starts writes only REG 0x16, none this probe reads.
+    let i2c = board.i2c0.start(spawner);
+
+    let dcdc1_reg = read(i2c, REG_DCDC1_VOL).await;
     let dcdc1 = dcdc1_reg & DCDC1_CODE_BITS;
-    let ldo_en = read(&mut i2c, REG_LDO_EN);
+    let ldo_en = read(i2c, REG_LDO_EN).await;
     log::info!(
         "[pmic] after board::init: DCDC1 {} mV, LDO_EN 0x{:02x}",
         1500 + 100 * u16::from(dcdc1),
@@ -65,18 +77,15 @@ async fn main(_spawner: Spawner) {
     );
 
     if STAGE.load(Ordering::Relaxed) != CLEARED {
-        i2c.write(AXP2101, &[REG_LDO_EN, ldo_en & !ALDO_BLDO_EN_BITS])
-            .expect("AXP2101 takes the write");
-        i2c.write(
-            AXP2101,
-            &[
-                REG_DCDC1_VOL,
-                (dcdc1_reg & !DCDC1_CODE_BITS) | DCDC1_3V0_CODE,
-            ],
+        write(i2c, REG_LDO_EN, ldo_en & !ALDO_BLDO_EN_BITS).await;
+        write(
+            i2c,
+            REG_DCDC1_VOL,
+            (dcdc1_reg & !DCDC1_CODE_BITS) | DCDC1_3V0_CODE,
         )
-        .expect("AXP2101 takes the write");
-        let ldo_to = read(&mut i2c, REG_LDO_EN);
-        let dcdc1_to = read(&mut i2c, REG_DCDC1_VOL) & DCDC1_CODE_BITS;
+        .await;
+        let ldo_to = read(i2c, REG_LDO_EN).await;
+        let dcdc1_to = read(i2c, REG_DCDC1_VOL).await & DCDC1_CODE_BITS;
         log::info!(
             "[pmic] cleared LDO_EN to 0x{ldo_to:02x}, DCDC1 to {} mV, resetting",
             1500 + 100 * u16::from(dcdc1_to)
