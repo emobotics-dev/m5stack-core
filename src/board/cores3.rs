@@ -53,7 +53,7 @@ use embassy_time::{Duration, Timer};
 use static_cell::StaticCell;
 
 use crate::board::spi2::Spi2Resources;
-use crate::board::{SoftwareInterrupts, SystemResources};
+use crate::board::{SoftwareInterrupts, SystemResources, TrngResources};
 use crate::driver::aw9523b::{Aw9523bDriver, Aw9523bError, Aw9523bResources};
 use crate::driver::axp2101::{
     Axp2101Driver, Axp2101Error, InputCurrentLimit, PowerReasons,
@@ -543,6 +543,12 @@ impl Board {
         let tg1 = TimerGroup::new(peripherals.TIMG1);
         let system = SystemResources {
             aes: peripherals.AES,
+            rsa: peripherals.RSA,
+            sha: peripherals.SHA,
+            trng: TrngResources {
+                rng: peripherals.RNG,
+                adc1: peripherals.ADC1,
+            },
             sw_int: SoftwareInterrupts {
                 intr2: peripherals.FROM_CPU_INTR2,
                 intr3: peripherals.FROM_CPU_INTR3,

@@ -13,7 +13,7 @@ use esp_hal::{
 };
 
 use crate::board::spi2::Spi2Resources;
-use crate::board::{SoftwareInterrupts, SystemResources};
+use crate::board::{SoftwareInterrupts, SystemResources, TrngResources};
 use crate::driver::ip5306::{IP5306_ADDR, Ip5306Driver, Ip5306Error};
 use crate::io::buttons::ButtonResources;
 use crate::io::shared_i2c::SharedI2cBus;
@@ -127,6 +127,12 @@ impl Board {
         let tg1 = TimerGroup::new(peripherals.TIMG1);
         let system = SystemResources {
             aes: peripherals.AES,
+            rsa: peripherals.RSA,
+            sha: peripherals.SHA,
+            trng: TrngResources {
+                rng: peripherals.RNG,
+                adc1: peripherals.ADC1,
+            },
             sw_int: SoftwareInterrupts {
                 intr2: peripherals.FROM_CPU_INTR2,
                 intr3: peripherals.FROM_CPU_INTR3,

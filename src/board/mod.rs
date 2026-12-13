@@ -25,7 +25,8 @@ pub mod spi2;
 
 use esp_hal::{
     peripherals::{
-        AES, CPU_CTRL, FLASH, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR, Peripherals, RTC_TIMER,
+        ADC1, AES, CPU_CTRL, FLASH, FROM_CPU_INTR2, FROM_CPU_INTR3, LPWR, Peripherals, RNG, RSA,
+        RTC_TIMER, SHA,
     },
     timer::AnyTimer,
 };
@@ -85,6 +86,13 @@ pub struct SystemResources<'a> {
     /// decrypts on a hot path wants it instead of a software cipher, which on
     /// xtensa is kilobytes of code plus a key schedule per message.
     pub aes: AES<'a>,
+    /// RSA accelerator: big-number modular multiplication, e.g. a P-256 field
+    /// multiplier. Handed out like [`Self::aes`].
+    pub rsa: RSA<'a>,
+    /// SHA accelerator. Handed out like [`Self::aes`].
+    pub sha: SHA<'a>,
+    /// The TRNG's peripherals, as `esp_hal::rng::TrngSource::new` takes them.
+    pub trng: TrngResources<'a>,
     /// RTC timer singleton — what `Rtc::new` takes as of esp-hal 1.2, which
     /// split it out of `LPWR`. Handed out separately because the two are now
     /// distinct peripherals: a consumer arming the production RWDT
@@ -93,6 +101,13 @@ pub struct SystemResources<'a> {
     /// board that only exposed `lpwr` silently stopped being able to build an
     /// `Rtc` at all.
     pub rtc_timer: RTC_TIMER<'a>,
+}
+
+/// The RNG and the ADC whose noise seeds it: the BSP draws no random numbers,
+/// so the application's TRNG takes both.
+pub struct TrngResources<'a> {
+    pub rng: RNG<'a>,
+    pub adc1: ADC1<'a>,
 }
 
 /// The chip's two `FROM_CPU_INTRn` singletons the HAL leaves to applications,

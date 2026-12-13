@@ -38,6 +38,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   4000 mV it sets 1500 mA; in between the limit stays. Each change logs
   `PMIC: VBUS input limit <mA> mA (charge done <bool>, batt <mV> mV)`. The
   policy is `io::pmic::InputLimitPolicy`, host-tested.
+- **`SystemResources` hands out RSA, SHA, and the TRNG's RNG and ADC1**
+  (`trng: TrngResources`), on both boards. `Board::split` takes every
+  peripheral, so an application that needed one of them could not use `split`,
+  and on the CoreS3 that meant no way to the bus that `i2c0.start` gives.
 
 ### Changed
 
