@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Axp2101Error","InputCurrentLimit"],"fn":["configure_cores3_power_path_blocking"],"struct":["Axp2101Driver"]};

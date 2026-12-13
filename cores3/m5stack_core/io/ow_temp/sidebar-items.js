@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["ow_loop"],"struct":["OnewireChannels","OnewireResources"],"trait":["IntoOnewireDriver"]};

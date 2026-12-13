@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_LEDS"],"enum":["Sk6812Error"],"fn":["codes_for","uniform_frame"],"struct":["Rgb","Sk6812Driver"],"type":["Sk6812"]};

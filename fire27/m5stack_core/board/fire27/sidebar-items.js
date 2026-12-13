@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CONSOLE_BAUD"],"fn":["usb_powered"],"struct":["Board","M5Bus"]};

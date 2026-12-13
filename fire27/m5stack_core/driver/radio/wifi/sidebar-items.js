@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["AuthenticationMethod","AuthenticationMethodConfig","EventInfo","IpSetup","WifiError"],"fn":["wifi_task"],"struct":["AccessPointInfo","ConnectedInfo","DisconnectedInfo","Password","StaCredentials","Wifi","WifiControl","WifiRunner"],"type":["ScanList"]};
