@@ -41,6 +41,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A CoreS3 no longer panics at boot on its app core's stack guard** (fork
+  pin `5e36923`). The fork watched the guard's whole 64-byte block, so painting
+  the app core's stack tripped it whenever that stack was not 64-byte aligned.
+
 - **esp-radio builds a TX frame in a static buffer per interface, not on the
   stack** (fork pin `01bb7d5`). Each transmit zeroed an MTU-sized array in its
   caller's frame, so embassy-net's poll and smoltcp's dispatch carried 1.5 KB
