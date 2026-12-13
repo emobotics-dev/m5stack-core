@@ -39,6 +39,10 @@ STA_UNTIL="wifi-pair: associated with"
 #
 # No panel video anywhere in here — neither role drives the display, and the
 # bench phone has no lock, so two concurrent recorders would simply fail.
+# Once: a missing harness fails here, not as two silent boards.
+ESP32_HIL=$("$root/tools/demo-run.sh" --hil) || exit 1
+export ESP32_HIL
+
 echo "=== wifi-pair: settling images ==="
 for pair in "$AP_BOARD" "$STA_BOARD"; do
     if ! PANEL_VIDEO=0 DEMO_FEATURES="ex-$pair,$FEATURES" \

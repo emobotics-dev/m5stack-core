@@ -332,8 +332,7 @@ mod devices {
     /// Wrapped rather than raw so a panel transfer queues for the same permit
     /// the card takes. Making only the card fair would have moved the
     /// starvation to the display instead of removing it.
-    pub type SpiDeviceType<'a> =
-        FairSpiDevice<SpiDeviceWithConfig<'a, RawMutex, Spi2Bus, Output<'a>>>;
+    pub type SpiDeviceType<'a> = FairSpiDevice<DisplaySpiDevice<'a, Output<'a>>>;
     /// The SD-card device: CS is generic so the app can wrap it.
     pub type CardSpiDevice<CS> = SpiDeviceWithConfig<'static, RawMutex, Spi2Bus, CS>;
 
@@ -475,35 +474,47 @@ mod devices {
         type Error = D::Error;
     }
 
-    impl<D: embedded_hal_async::spi::SpiDevice> embedded_hal_async::spi::SpiDevice
-        for FairSpiDevice<D>
-    {
-        async fn transaction(
-            &mut self,
-            operations: &mut [embedded_hal_async::spi::Operation<'_, u8>],
-        ) -> Result<(), Self::Error> {
+    /// A device's turn on the bus: the permit, then GPIO35 set for it.
+    struct Turn {
+        queued: embassy_time::Instant,
+        waited: embassy_time::Duration,
+        _permit: embassy_sync::semaphore::SemaphoreReleaser<
+            'static,
+            FairSemaphore<RawMutex, SPI2_WAITERS>,
+        >,
+        _rel: RelOnDrop,
+    }
+
+    /// Counts a release from a Drop, so a frame cancelled by the caller's
+    /// timeout still counts it.
+    struct RelOnDrop;
+
+    impl Drop for RelOnDrop {
+        fn drop(&mut self) {
+            permits::DISP_REL.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    impl<D> FairSpiDevice<D> {
+        /// Queue for the permit, then hand GPIO35 to this device. `None` when
+        /// the waiter queue is full: the caller drops its frame.
+        async fn turn(&self) -> Option<Turn> {
             let queued = embassy_time::Instant::now();
             permits::DISP_ENTER.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             // A full waiter queue must NOT fall through to an unpermitted
-            // transaction. `let _permit = acquire()` bound the RESULT, so on
-            // `Err` this drove the bus with no mutual exclusion at all, while
-            // the card may have been holding it. Drop the frame instead — the
-            // card path degrades the same way and a lost frame costs a redraw.
-            let Ok(_permit) = SPI2_FAIR.acquire(1).await else {
+            // transaction: the card may be holding the bus. A lost frame costs a
+            // redraw, and the card path degrades the same way.
+            let Ok(permit) = SPI2_FAIR.acquire(1).await else {
                 warn!("SPI2: waiter queue full, display dropped a frame");
-                return Ok(());
+                return None;
             };
             permits::DISP_GOT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            // From a Drop, so a frame cancelled by the caller's timeout still
-            // counts its release.
-            struct RelOnDrop;
-            impl Drop for RelOnDrop {
-                fn drop(&mut self) {
-                    permits::DISP_REL.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                }
-            }
-            let _rel = RelOnDrop;
-            let waited = queued.elapsed();
+            let turn = Turn {
+                queued,
+                waited: queued.elapsed(),
+                _permit: permit,
+                _rel: RelOnDrop,
+            };
             // DC is part of the display's turn on the bus, not something that
             // may happen while another master holds it.
             #[cfg(feature = "cores3")]
@@ -514,16 +525,139 @@ mod devices {
             }
             #[cfg(not(feature = "cores3"))]
             let _ = self.gpio35;
-            let r = self.inner.transaction(operations).await;
-            let total = queued.elapsed();
+            Some(turn)
+        }
+    }
+
+    impl Turn {
+        fn end(self) {
+            let total = self.queued.elapsed();
             if total.as_millis() > 100 {
                 warn!(
                     "SPI2: display transaction {} ms ({} ms of it waiting for the bus)",
                     total.as_millis(),
-                    waited.as_millis()
+                    self.waited.as_millis()
                 );
             }
+        }
+    }
+
+    impl<D: embedded_hal_async::spi::SpiDevice> embedded_hal_async::spi::SpiDevice
+        for FairSpiDevice<D>
+    {
+        async fn transaction(
+            &mut self,
+            operations: &mut [embedded_hal_async::spi::Operation<'_, u8>],
+        ) -> Result<(), Self::Error> {
+            let Some(turn) = self.turn().await else {
+                return Ok(());
+            };
+            let r = self.inner.transaction(operations).await;
+            turn.end();
             r
+        }
+
+        /// Through the inner device's own `write`, never `transaction`: a
+        /// transaction future holds room for every operation kind, a transfer's
+        /// DMA descriptors included.
+        async fn write(&mut self, buf: &[u8]) -> Result<(), Self::Error> {
+            let Some(turn) = self.turn().await else {
+                return Ok(());
+            };
+            let r = self.inner.write(buf).await;
+            turn.end();
+            r
+        }
+    }
+
+    /// The display's device on the shared bus: its config applied, then CS, on
+    /// each use, as embassy's `SpiDeviceWithConfig` does. Its `write` drives the
+    /// bus directly, so the panel's writes carry no transfer's future.
+    pub struct DisplaySpiDevice<'a, CS> {
+        bus: &'a Mutex<RawMutex, Spi2Bus>,
+        cs: CS,
+        config: SpiConfig,
+    }
+
+    impl<'a, CS> DisplaySpiDevice<'a, CS> {
+        pub fn new(bus: &'a Mutex<RawMutex, Spi2Bus>, cs: CS, config: SpiConfig) -> Self {
+            Self { bus, cs, config }
+        }
+
+        /// Change the device's config from its next use on.
+        pub fn set_config(&mut self, config: SpiConfig) {
+            self.config = config;
+        }
+    }
+
+    impl<CS> FairSpiDevice<DisplaySpiDevice<'_, CS>> {
+        /// Re-configure the underlying device, keeping the wrapper's fairness.
+        pub fn set_config(&mut self, config: SpiConfig) {
+            self.inner.set_config(config)
+        }
+    }
+
+    type DeviceError<CS> = embassy_embedded_hal::shared_bus::SpiDeviceError<
+        <Spi2Bus as embedded_hal_async::spi::ErrorType>::Error,
+        <CS as ErrorType>::Error,
+    >;
+
+    impl<CS: OutputPin> embedded_hal_async::spi::ErrorType for DisplaySpiDevice<'_, CS> {
+        type Error = DeviceError<CS>;
+    }
+
+    impl<CS: OutputPin> DisplaySpiDevice<'_, CS> {
+        /// Lock the bus, apply the config, select, run `op`, flush, deselect:
+        /// CS goes high again even when `op` or the flush fails.
+        async fn selected(
+            &mut self,
+            op: impl AsyncFnOnce(
+                &mut Spi2Bus,
+            )
+                -> Result<(), <Spi2Bus as embedded_hal_async::spi::ErrorType>::Error>,
+        ) -> Result<(), DeviceError<CS>> {
+            use embassy_embedded_hal::{SetConfig, shared_bus::SpiDeviceError};
+            use embedded_hal_async::spi::SpiBus;
+            let mut bus = self.bus.lock().await;
+            bus.set_config(&self.config)
+                .map_err(|_| SpiDeviceError::Config)?;
+            self.cs.set_low().map_err(SpiDeviceError::Cs)?;
+            let op_res = op(&mut bus).await;
+            let flush_res = bus.flush().await;
+            let cs_res = self.cs.set_high();
+            op_res.map_err(SpiDeviceError::Spi)?;
+            flush_res.map_err(SpiDeviceError::Spi)?;
+            cs_res.map_err(SpiDeviceError::Cs)
+        }
+    }
+
+    impl<CS: OutputPin> embedded_hal_async::spi::SpiDevice for DisplaySpiDevice<'_, CS> {
+        async fn transaction(
+            &mut self,
+            operations: &mut [embedded_hal_async::spi::Operation<'_, u8>],
+        ) -> Result<(), Self::Error> {
+            use embedded_hal_async::spi::{Operation, SpiBus};
+            self.selected(async |bus| {
+                for op in operations {
+                    match op {
+                        Operation::Read(buf) => bus.read(buf).await?,
+                        Operation::Write(buf) => bus.write(buf).await?,
+                        Operation::Transfer(read, write) => bus.transfer(read, write).await?,
+                        Operation::TransferInPlace(buf) => bus.transfer_in_place(buf).await?,
+                        Operation::DelayNs(ns) => {
+                            bus.flush().await?;
+                            embassy_time::Timer::after_nanos(u64::from(*ns)).await;
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .await
+        }
+
+        async fn write(&mut self, buf: &[u8]) -> Result<(), Self::Error> {
+            use embedded_hal_async::spi::SpiBus;
+            self.selected(async |bus| bus.write(buf).await).await
         }
     }
 
@@ -865,7 +999,7 @@ mod devices {
             // Wrapped so every panel transfer queues for the SAME permit the
             // card takes. Fairness on one side only would just move the
             // starvation to the other.
-            let display_device = FairSpiDevice::new_display(SpiDeviceWithConfig::new(
+            let display_device = FairSpiDevice::new_display(DisplaySpiDevice::new(
                 bus,
                 self.display_cs,
                 display_config(),
@@ -993,7 +1127,7 @@ mod devices {
             // level, so every init command is clocked in as data and the panel
             // never comes up: black screen, while flush ops still count.
             let device =
-                FairSpiDevice::new(SpiDeviceWithConfig::new(bus, display_cs, display_config()));
+                FairSpiDevice::new(DisplaySpiDevice::new(bus, display_cs, display_config()));
             let di = SpiInterface::new(device, dc);
             let display = display::init_ili9342c(di).await?;
             Ok(DisplayBus { display })
@@ -1028,7 +1162,7 @@ mod devices {
             // display-only today, so nothing contends — but leaving one raw
             // would mean the place that skips the arbiter is the one nobody
             // re-checks when a second bus user appears.
-            let device = FairSpiDevice::new_display(SpiDeviceWithConfig::new(
+            let device = FairSpiDevice::new_display(DisplaySpiDevice::new(
                 bus,
                 display_cs,
                 display_config(),

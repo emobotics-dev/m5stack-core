@@ -37,9 +37,26 @@
 #   DEMO_FEATURES  cargo features for the example build (default: ex-<kind>)
 #   PANEL_VIDEO    0 to skip recording the panel     (default: record)
 #   DEMO_WRITE     0 to skip --write: reset + capture (default: write)
+#
+#   tools/demo-run.sh --hil   # print the harness it runs, or fail naming it
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# The harness is whoever runs the board's to install: this repo pins none.
+hil_path() {
+    local hil=${ESP32_HIL:-esp32-hil}
+    command -v "$hil" >/dev/null || {
+        echo "$0: no $hil: install esp32-hil from esp32-platform, or point \$ESP32_HIL at it" >&2
+        return 1
+    }
+    command -v "$hil"
+}
+
+if [ "${1:-}" = --hil ]; then
+    hil_path
+    exit
+fi
 
 KIND="${1:-}"
 BIN="${2:-}"
@@ -121,11 +138,7 @@ trap stop_video EXIT
 WRITE=(--write "$root/target/$TARGET/release/examples/$BIN")
 [ "${DEMO_WRITE:-1}" != "0" ] || WRITE=()
 
-HIL=${ESP32_HIL:-esp32-hil}
-command -v "$HIL" >/dev/null || {
-    echo "$0: no $HIL: install esp32-hil from esp32-platform, or point \$ESP32_HIL at it" >&2
-    exit 1
-}
+HIL=$(hil_path)
 "$HIL" --out "$root/work/hil" \
     --board "$BOARD" ${HIL_RIG:+--rig "$HIL_RIG"} \
     "${WRITE[@]}" \

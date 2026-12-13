@@ -85,6 +85,9 @@ async fn main(spawner: Spawner) {
         }
     };
 
+    // The access point spawns nothing: only the station runs a network stack.
+    #[cfg(feature = "cores3")]
+    let _ = spawner;
     #[cfg(feature = "cores3")]
     access_point(radio).await;
     #[cfg(feature = "fire27")]
