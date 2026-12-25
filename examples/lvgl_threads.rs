@@ -35,8 +35,6 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use core::ffi::c_void;
-
 use crate::common::board;
 use crate::common::sched;
 use crate::common::ui::{LVGL_BUF_BYTES, SCREEN_H, SCREEN_W};
@@ -44,6 +42,7 @@ use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Timer};
+use esp_hal::system::Cpu;
 use oxivgl::display::{Buffers, LvglBuffers};
 use oxivgl::flush_pipeline::{SemaphoreFlushSync, flush_frame_buffer, set_flush_sync};
 use oxivgl::view::{NavAction, RenderConfig, Ui, View};
@@ -56,8 +55,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// *before* any render cost, so set it deliberately rather than inheriting it.
 const TARGET_FPS: u32 = 30;
 
-/// Carries the display from `main` to the flush thread — a thread entry is an
-/// `extern "C" fn` and cannot capture.
+/// Carries the display from `main` to the flush thread, whose entry is a plain `fn`.
 static DISPLAY: Channel<CriticalSectionRawMutex, common::ui::DisplayDriver, 1> = Channel::new();
 
 /// Route LVGL assertions through the Rust panic handler (#57).
@@ -161,7 +159,7 @@ impl esp_rtos::embassy::Callbacks for UiHooks {
 /// only blocking LVGL step lives in the hook and the async side stays free to
 /// await. `Ui::init` and every later LVGL call still happen on this thread and
 /// nowhere else.
-extern "C" fn render_thread(_: *mut c_void) {
+fn render_thread() -> ! {
     static mut BUFS: LvglBuffers<{ LVGL_BUF_BYTES }> = LvglBuffers::new();
     // SAFETY: touched only here, before this thread takes sole ownership of
     // LVGL for the rest of the program.
@@ -190,7 +188,7 @@ async fn render_task(ui: &'static Ui) -> ! {
     .await
 }
 
-extern "C" fn flush_thread(_: *mut c_void) {
+fn flush_thread() -> ! {
     let exec = make_static!(esp_rtos::embassy::Executor::new());
     exec.run(|s| s.spawn(flush_task().expect("spawn flush")))
 }
@@ -215,24 +213,20 @@ async fn main(spawner: Spawner) {
     sched::raise_app_executor();
 
     // (3) Threads, at the flush > render rungs of the ladder.
-    // SAFETY: neither entry returns — flush runs an executor forever, render
-    // is the blocking LVGL loop itself.
-    unsafe {
-        sched::spawn(
-            "ui-flush",
-            flush_thread,
-            sched::PRIO_FLUSH,
-            sched::FLUSH_STACK,
-            0,
-        );
-        sched::spawn(
-            "ui-render",
-            render_thread,
-            sched::PRIO_RENDER,
-            sched::RENDER_STACK,
-            sched::RENDER_CORE,
-        );
-    }
+    sched::spawn(
+        "ui-flush",
+        flush_thread,
+        sched::PRIO_FLUSH,
+        sched::FLUSH_STACK,
+        Cpu::ProCpu,
+    );
+    sched::spawn(
+        "ui-render",
+        render_thread,
+        sched::PRIO_RENDER,
+        sched::RENDER_STACK,
+        sched::RENDER_CORE,
+    );
 
     spawner.spawn(app_task().expect("spawn app task"));
 

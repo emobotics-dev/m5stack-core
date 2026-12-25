@@ -43,11 +43,8 @@ bench = false
 # The `esp-bootloader-esp-idf?/<chip>` arms only bite when the optional dep is
 # already on (via `heap`) — `init_heap`'s `#[ram(reclaimed)]` region needs the
 # esp-idf bootloader crate in the graph; a heap-free build never pulls it.
-fire27 = ["esp-hal/esp32", "esp-alloc?/esp32", "esp-radio?/esp32", "esp-sync/esp32", "esp-bootloader-esp-idf?/esp32", "esp-rtos?/esp32"]
-cores3 = ["dep:embassy-executor", "esp-hal/esp32s3", "esp-alloc?/esp32s3", "esp-radio?/esp32s3", "esp-sync/esp32s3", "esp-bootloader-esp-idf?/esp32s3", "esp-rtos?/esp32s3"]
-# Enables the masked 1-Wire ROM search (driver::onewire::Search::new_with_mask),
-# constraining enumeration to addresses matching fixed bits under a mask.
-search-masks = []
+fire27 = ["esp-hal/esp32", "esp-alloc?/esp32", "esp-sync/esp32", "esp-bootloader-esp-idf?/esp32", "esp-rtos?/esp32"]
+cores3 = ["dep:embassy-executor", "esp-hal/esp32s3", "esp-alloc?/esp32s3", "esp-sync/esp32s3", "esp-bootloader-esp-idf?/esp32s3", "esp-rtos?/esp32s3"]
 # HIL serial-cmd driver — exposes a Read endpoint over UART0 (fire27) or
 # USB-Serial-JTAG (cores3). Paired with `alternator-regulator/serial-cmd`.
 serial-cmd = []
@@ -68,14 +65,6 @@ display = ["dep:lcd-async", "dep:embassy-embedded-hal", "dep:embedded-graphics-c
 # The unified ButtonEvent types and the CoreS3 touch emulation need no feature.
 buttons = ["dep:async-button", "dep:embassy-time-04"]
 
-# --- Radio (driver::radio) — orthogonal to the chip features; combine per app.
-# The radio is shared, so `coex` is required to run BLE and WiFi at once.
-ble      = ["esp-radio/ble"]                                  # driver::radio::ble (BleRadio → BleConnector)
-wifi     = ["esp-radio/wifi"]                                 # driver::radio::wifi (controller + scan)
-wifi-sta = ["wifi", "dep:embassy-net", "dep:embassy-executor"] # STA + DHCP embassy_net::Stack
-wifi-ap  = ["wifi"]                       # driver::radio::wifi::ApRadio (soft-AP, link layer)
-coex     = ["esp-radio/coex", "wifi", "ble"]                  # software WiFi/BLE coexistence (extra RAM)
-
 # --- Example-only (`ex-*`) — never enable these in an application ------------
 # They exist because `required-features` can only *gate* an example, never turn
 # anything on: the examples in `examples/` need library features (and chip
@@ -88,14 +77,14 @@ coex     = ["esp-radio/coex", "wifi", "ble"]                  # software WiFi/BL
 # oxivgl's blocking flush wait links against — without it every example fails to
 # link, not just the LVGL ones, because oxivgl is an unconditional dev-dep.
 ex-common = [
-    "display", "heap", "wifi-sta", "dep:esp-bootloader-esp-idf",
+    "display", "heap", "dep:embassy-executor", "dep:esp-bootloader-esp-idf",
     "dep:esp-rtos", "esp-rtos/embassy", "esp-rtos/esp-radio",
     "esp-alloc/internal-heap-stats",
 ]
 ex-fire27 = [
     "ex-common", "fire27", "buttons",
     "esp-rtos/esp32", "esp-sync/esp32", "esp-bootloader-esp-idf/esp32",
-    "esp-println/esp32", "esp-println/uart", "esp32-platform/esp32",
+    "esp-println/esp32", "esp-println/uart", "esp32-platform/esp32", "esp32-platform-radio/esp32",
 ]
 ex-cores3 = [
     "ex-common", "cores3",
@@ -103,17 +92,15 @@ ex-cores3 = [
     "esp-sync/esp32s3", "esp-sync/log-04",
     "esp-bootloader-esp-idf/esp32s3",
     "embassy-executor/log", "embassy-time/log",
-    "esp-println/esp32s3", "esp-println/jtag-serial", "esp32-platform/esp32s3",
+    "esp-println/esp32s3", "esp-println/jtag-serial", "esp32-platform/esp32s3", "esp32-platform-radio/esp32s3",
 ]
 # Per-example extras, named by `required-features` on the [[example]] entries.
 ex-lvgl      = []
 ex-sd        = []
-ex-coex      = ["coex"]
+# BLE and Wi-Fi at once on the one radio, at the cost of RAM.
+ex-coex      = ["esp32-platform-radio/ble", "esp-radio/coex"]
 ex-multicore = []
 ex-probes    = []
-# Two-board WiFi pair (examples/wifi_pair.rs): AP on one target, STA on the
-# other. Needs both modes because one source builds both roles.
-ex-wifi-pair = ["wifi-ap", "wifi-sta"]
 # Scheduling variants of the lvgl_sched harness (#63) — see docs/lvgl-ui-performance.md.
 ex-ui-thread       = []
 ex-ui-flush-thread = ["ex-ui-thread"]
@@ -129,7 +116,6 @@ ex-ui-app-core     = ["ex-ui-flush-thread"]
 # [patch.crates-io] below, which `cargo publish` ignores.
 esp-alloc           = { version = "=0.11.0", optional = true }
 esp-hal             = { version = "1.2", features = ["unstable"] }
-esp-radio           = { version = "=1.0.0-beta.2", features = ["esp-alloc", "unstable"], optional = true }
 esp-sync            = { version = "=0.3.0" }
 # Bootloader integration — needed by the `heap` feature: `init_heap`'s
 # `#[ram(reclaimed)]` region requires the esp-idf bootloader crate in the graph.
@@ -168,7 +154,6 @@ embedded-io-async   = "0.7.0"
 # Embassy
 embassy-executor    = { version = "0.10.0", features = ["nightly"], optional = true }
 embassy-futures     = "0.1.2"
-embassy-net         = { version = "0.9.1", optional = true, default-features = false, features = ["dhcpv4", "proto-ipv4", "medium-ethernet", "tcp", "udp", "dns"] }
 embassy-sync        = "0.8"
 embassy-time        = "0.5.2"
 
@@ -198,14 +183,14 @@ thiserror-no-std    = "2.0.2"
 # not the floating `local` branch, so builds are reproducible. `cargo publish`
 # ignores [patch], so downstream consumers resolve the stock crates.io versions.
 [patch.crates-io]
-esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
-esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
-esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
-esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
-esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
-esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
-esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
-esp-println = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-hal     = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
+esp-radio   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
+esp-sync    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
+esp-alloc   = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
+esp-rom-sys = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
+esp-bootloader-esp-idf = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
+esp-rtos    = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
+esp-println = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
 # oxivgl at oxivgl#42's merge: LVGL's C toolchain is the image's (`ESP_TOOLCHAIN`), and
 # 0.9.2's build script cannot build without a GCC libc sysroot, which esp-ci does not carry.
 # Moves to the crates.io release that follows it.
@@ -214,7 +199,7 @@ oxivgl-sys   = { git = "https://github.com/emobotics-dev/oxivgl.git", rev = "7c4
 # oxivgl's `rtos-sem` asks for the crates.io release; the examples use the fork.
 # Without this they resolve to two crates and the semaphore handle oxivgl returns
 # is a different type from the one esp-rtos registers.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
 
 [workspace]
 
@@ -252,11 +237,6 @@ path = "examples/m5go.rs"
 [[example]]
 name = "wifi_sta"
 path = "examples/wifi_sta.rs"
-
-[[example]]
-name = "wifi_pair"
-path = "examples/wifi_pair.rs"
-required-features = ["ex-wifi-pair"]
 
 [[example]]
 name = "psram_split"
@@ -372,10 +352,14 @@ aligned               = "0.4.3"
 embedded-hal-async    = "1.0.0"
 # probe_pmic_init: esp-hal's persistent RTC memory takes these atomics, not core's.
 portable-atomic       = "1.15"
-# The examples are applications: the QIO raise, PSRAM, the second core's executor
-# and the RTC watchdog are the chip's, esp32-platform's. Their console stays
+# The examples are applications: the QIO raise, PSRAM, the second core's executor, the
+# RTC watchdog, the RMT drivers and the radio are the chip's, esp32-platform's. Their console stays
 # esp-println: probes that block their executor would starve the platform's drain.
-esp32-platform        = { git = "https://github.com/emobotics-dev/esp32-platform.git", rev = "e9345534b333d75cdda201bcdd17b445aa276443", features = ["flash", "heap", "psram", "app-core", "watchdog", "aes"] }
+esp32-platform        = { git = "https://github.com/emobotics-dev/esp32-platform.git", rev = "2f0bf18f68c5c6252c7bdfe59c6cc946b5fd96b0", features = ["flash", "heap", "psram", "app-core", "watchdog", "aes", "rmt"] }
+esp32-platform-radio  = { git = "https://github.com/emobotics-dev/esp32-platform.git", rev = "2f0bf18f68c5c6252c7bdfe59c6cc946b5fd96b0", features = ["wifi"] }
+# The radio's driver, for its `coex`, and the IP stack's protocols.
+esp-radio             = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf", features = ["esp-alloc", "unstable"] }
+embassy-net           = { version = "0.9.1", default-features = false, features = ["dhcpv4", "proto-ipv4", "udp"] }
 # The examples' log backend and panic print.
 esp-println           = { version = "0.18", default-features = false, features = ["critical-section", "log-04", "timestamp"] }
 oxivgl               = { workspace = true }
@@ -387,7 +371,7 @@ oxivgl-sys           = { workspace = true }
 # Native threads and semaphores. esp-rtos exposes neither on its own surface —
 # these are the primitives esp-radio's WiFi/BT internals use, registered by
 # `esp_rtos::start()`. Examples only: the library must stay crates.io-resolvable.
-esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "5e3692334e45c1add3c14964f16990b0e6cefc8a" }
+esp-radio-rtos-driver = { git = "https://github.com/emobotics-dev/esp-hal.git", rev = "a98efd6a9d52eb085c508b5cca2b486f8b21bccf" }
 # Display
 embedded-graphics    = "0.8.2"
 # BLE (coex). 0.7 because esp-radio links bt-hci **0.9**, which is what 0.7

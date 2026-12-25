@@ -96,7 +96,7 @@ impl Link {
     fn summarize(&mut self) {
         let span = self.window.elapsed();
         if span >= SUMMARY_PERIOD {
-            info!(
+            log::info!(
                 "PPS link: {} transactions, {} failed in {} s",
                 self.done,
                 self.failed,
@@ -111,7 +111,7 @@ impl Link {
     fn ok(&mut self) {
         self.done += 1;
         if self.errors > 0 {
-            warn!(
+            log::warn!(
                 "PPS link recovered: {} errors over {} ms",
                 self.errors,
                 self.since.elapsed().as_millis()
@@ -125,11 +125,11 @@ impl Link {
         self.failed += 1;
         let now = Instant::now();
         if self.errors == 0 {
-            warn!("PPS link: {} failed: {}", op, err);
+            log::warn!("PPS link: {} failed: {}", op, err);
             self.since = now;
             self.reported = now;
         } else if now - self.reported >= EPISODE_REPORT {
-            warn!(
+            log::warn!(
                 "PPS link failing: {} errors in {} ms, last {}: {}",
                 self.errors + 1,
                 (now - self.since).as_millis(),
@@ -198,7 +198,7 @@ impl Mirror {
                 }
                 Err(e) if e.is_transient() => {
                     self.rejected = self.rejected.saturating_add(1);
-                    warn!("PPS reading rejected ({} total): {}", self.rejected, e);
+                    log::warn!("PPS reading rejected ({} total): {}", self.rejected, e);
                 }
                 Err(e) => return Err(e),
             },
@@ -218,7 +218,7 @@ pub async fn pps_loop(
     loop {
         match pps.probe().await {
             Ok(id) => {
-                info!("PPS module id {:#06x} at address {:#04x}", id, ADDRESS);
+                log::info!("PPS module id {:#06x} at address {:#04x}", id, ADDRESS);
                 break;
             }
             Err(e) => link.failed("probe", &e),

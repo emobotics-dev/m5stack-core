@@ -1,64 +1,57 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Shared WiFi STA helper: the `net_demo` task (DHCP wait + AP scan) plus a
-//! snapshot of the last scan so the `wifi_sta` / `coex` bins can show the
-//! nearby networks on screen, not just in the log.
+//! Join a Wi-Fi network named at build time, with an address from its DHCP server.
 
-use core::cell::RefCell;
-use core::fmt::Write;
+use embassy_executor::Spawner;
+use embassy_net::{Config, Stack, StackResources};
+use esp_hal::{peripherals::WIFI, rng::Rng};
+use esp_radio::wifi::AuthenticationMethodConfig;
+use esp32_platform_radio::wifi::{Role, Settings, start};
+use static_cell::make_static;
 
-use embassy_net::Stack;
-use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
-use m5stack_core::driver::radio::wifi::WifiControl;
-
-/// Max APs surfaced on screen (the log shows all of them).
-const MAX_APS: usize = 6;
-type ScanList = heapless::Vec<heapless::String<32>, MAX_APS>;
-
-static SCAN: Mutex<CriticalSectionRawMutex, RefCell<ScanList>> =
-    Mutex::new(RefCell::new(heapless::Vec::new()));
-
-/// The most recent AP scan, each entry pre-formatted `SSID  -NN` for the panel.
-pub fn scan_lines() -> ScanList {
-    SCAN.lock(|c| c.borrow().clone())
+/// `None` without an SSID, or if the radio did not come up (logged). No password
+/// means an open network.
+pub fn join(
+    spawner: Spawner,
+    wifi: WIFI<'static>,
+    ssid: Option<&str>,
+    password: Option<&str>,
+) -> Option<Stack<'static>> {
+    let Some(ssid) = ssid else {
+        log::info!("WiFi disabled (set WIFI_SSID/WIFI_PASSWORD to enable)");
+        return None;
+    };
+    let auth = match password.map(TryInto::try_into).transpose() {
+        Ok(None) => AuthenticationMethodConfig::Open,
+        Ok(Some(key)) => AuthenticationMethodConfig::Wpa2Personal(key),
+        Err(e) => {
+            log::warn!("WiFi password rejected: {e:?}");
+            return None;
+        }
+    };
+    let settings = Settings {
+        role: Role::Join,
+        ssid,
+        auth,
+        channel: 0,
+        country: *b"01",
+        max_tx_power: None,
+    };
+    let rng = Rng::new();
+    let seed = (u64::from(rng.random()) << 32) | u64::from(rng.random());
+    let sockets = make_static!(StackResources::<3>::new());
+    let stack = start(spawner, wifi, &settings, sockets, seed, |_| {
+        Config::dhcpv4(embassy_net::DhcpConfig::default())
+    })
+    .inspect_err(|e| log::warn!("WiFi init failed: {e:?}"))
+    .ok()?;
+    spawner.spawn(log_address(stack).expect("spawned once"));
+    Some(stack)
 }
 
-/// Wait for a DHCP lease, log the IP, scan for APs (logging all of them), and
-/// stash the first [`MAX_APS`] for the on-screen panel. Spawned by the
-/// `wifi_sta` / `coex` bins.
 #[embassy_executor::task]
-pub async fn net_demo(stack: Stack<'static>, control: WifiControl) {
-    log::info!("WiFi: connecting + waiting for DHCP...");
+async fn log_address(stack: Stack<'static>) {
     stack.wait_config_up().await;
-    if let Some(cfg) = stack.config_v4() {
-        log::info!("WiFi: got IP {}", cfg.address);
-    }
-    match control.scan().await {
-        Ok(aps) => {
-            log::info!("WiFi scan: {} AP(s)", aps.len());
-            for ap in aps.iter() {
-                log::info!(
-                    "  {:<32} ch{:>2} {:>4} dBm",
-                    ap.ssid.as_str(),
-                    ap.channel,
-                    ap.signal_strength
-                );
-            }
-            // Tight critical section: format + store, no logging/IO inside.
-            SCAN.lock(|c| {
-                let mut v = c.borrow_mut();
-                v.clear();
-                for ap in aps.iter().take(MAX_APS) {
-                    let mut line = heapless::String::new();
-                    let _ = write!(
-                        line,
-                        "{:<20.20} {:>4}",
-                        ap.ssid.as_str(),
-                        ap.signal_strength
-                    );
-                    let _ = v.push(line);
-                }
-            });
-        }
-        Err(e) => log::info!("WiFi scan failed: {:?}", e),
+    if let Some(config) = stack.config_v4() {
+        log::info!("WiFi: got IP {}", config.address);
     }
 }

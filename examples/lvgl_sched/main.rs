@@ -45,8 +45,6 @@ mod lvos;
 mod lvprof;
 mod metrics;
 
-#[cfg(feature = "ex-ui-thread")]
-use core::ffi::c_void;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use crate::common::board;
@@ -237,13 +235,13 @@ async fn render_task() -> ! {
 }
 
 #[cfg(feature = "ex-ui-thread")]
-extern "C" fn render_thread(_: *mut c_void) {
+fn render_thread() -> ! {
     let exec = make_static!(esp_rtos::embassy::Executor::new());
     exec.run(|s| s.spawn(render_task().expect("spawn render task")))
 }
 
 #[cfg(feature = "ex-ui-flush-thread")]
-extern "C" fn flush_thread(_: *mut c_void) {
+fn flush_thread() -> ! {
     let exec = make_static!(esp_rtos::embassy::Executor::new());
     exec.run(|s| s.spawn(flush_task().expect("spawn flush task")))
 }
@@ -289,16 +287,13 @@ async fn main(spawner: Spawner) {
             .spawn(flush_task().expect("spawn flush task"));
     }
     #[cfg(feature = "ex-ui-flush-thread")]
-    // SAFETY: `flush_thread` runs an executor and never returns.
-    unsafe {
-        sched::spawn(
-            "ui-flush",
-            flush_thread,
-            sched::PRIO_FLUSH,
-            sched::FLUSH_STACK,
-            0,
-        )
-    };
+    sched::spawn(
+        "ui-flush",
+        flush_thread,
+        sched::PRIO_FLUSH,
+        sched::FLUSH_STACK,
+        esp_hal::system::Cpu::ProCpu,
+    );
     // The APP core needs its own scheduler before a thread can be pinned there.
     // SWI1 is free in this mode: the flush runs on a thread, not an interrupt
     // executor, so nothing else claims it.
@@ -317,16 +312,13 @@ async fn main(spawner: Spawner) {
         esp_rtos::start_second_core(board.system.cpu_ctrl, stack, || {});
     }
     #[cfg(feature = "ex-ui-thread")]
-    // SAFETY: `render_thread` runs an executor and never returns.
-    unsafe {
-        sched::spawn(
-            "ui-render",
-            render_thread,
-            sched::PRIO_RENDER,
-            sched::RENDER_STACK,
-            sched::RENDER_CORE,
-        )
-    };
+    sched::spawn(
+        "ui-render",
+        render_thread,
+        sched::PRIO_RENDER,
+        sched::RENDER_STACK,
+        sched::RENDER_CORE,
+    );
 
     spawner.spawn(latency_probe().expect("spawn latency probe"));
     spawner.spawn(stats_task().expect("spawn stats task"));

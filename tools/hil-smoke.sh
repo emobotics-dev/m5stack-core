@@ -7,7 +7,6 @@
 #   tools/hil-smoke.sh                    # the `core` set, both boards
 #   tools/hil-smoke.sh cores3             # one board
 #   tools/hil-smoke.sh --set ui fire27    # a different set, one board
-#   tools/hil-smoke.sh --set pair         # both boards at once: AP + station
 #   tools/hil-smoke.sh --set all
 #
 # Each case names a line the board must print. That line becomes the harness's
@@ -94,13 +93,6 @@ if [ "$SET" = wifi ]; then
     fi
 fi
 
-# The `pair` set is not a table case. It runs BOTH boards at once — CoreS3 as an
-# access point, Fire27 as a station joining it — so neither can pass alone, and
-# the one-board-at-a-time engine below cannot express it. Delegate.
-if [ "$SET" = pair ]; then
-    exec "$root/tools/hil-wifi-pair.sh"
-fi
-
 # Once for every case: a missing harness fails the set here, not as one
 # "never printed" per case.
 ESP32_HIL=$("$root/tools/demo-run.sh" --hil) || exit 1
@@ -141,20 +133,6 @@ FAIL  $board  $example   (never printed: $until)"
 $CASES
 EOF
 done
-
-# `all` includes the two-board pair, which the table cannot hold.
-if [ "$SET" = all ]; then
-    echo
-    if "$root/tools/hil-wifi-pair.sh"; then
-        results="$results
-PASS  cores3+fire27  wifi_pair"
-        pass=$((pass + 1))
-    else
-        results="$results
-FAIL  cores3+fire27  wifi_pair"
-        fail=$((fail + 1))
-    fi
-fi
 
 echo
 echo "=== hil-smoke: set '$SET' on:$BOARDS ==="

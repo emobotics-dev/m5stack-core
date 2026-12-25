@@ -64,7 +64,7 @@ impl Ip5306Driver {
             .await
             .write_read_async(self.address, &[reg], &mut buf)
             .await?;
-        debug!("IP5306 rd 0x{:02x} = 0x{:02x}", reg, buf[0]);
+        log::debug!("IP5306 rd 0x{:02x} = 0x{:02x}", reg, buf[0]);
         Ok(buf[0])
     }
 

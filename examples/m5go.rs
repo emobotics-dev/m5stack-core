@@ -21,12 +21,19 @@ use crate::common::helpers::{STRIP_BYTES, draw_panel, wheel};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::rmt::PulseCode;
-use m5stack_core::driver::sk6812::{MAX_LEDS, Rgb, Sk6812, codes_for};
+use esp32_platform::rmt::{
+    self,
+    sk6812::{Rgb, Sk6812, codes_for, paint},
+};
+use m5stack_core::board::rmt::{LED_BLOCKS, RmtChannels};
 use static_cell::make_static;
 
 // Logging and the panic print come from `common` (esp-println); the app
 // descriptor is the one line the binary keeps.
 esp_bootloader_esp_idf::esp_app_desc!();
+
+/// The M5GO bottom's bars.
+const LEDS: usize = 10;
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
@@ -42,10 +49,16 @@ async fn main(spawner: Spawner) {
 
     // SK6812 LED bars on M-Bus pin 23 (board.sk6812 = GPIO15 / GPIO13).
     // Best-effort: if the bottom isn't attached, the writes go nowhere.
-    let frame = make_static!([PulseCode::end_marker(); codes_for(MAX_LEDS)]);
-    let mut leds = Sk6812::new(board.rmt, board.sk6812, frame)
-        .inspect_err(|e| log::info!("SK6812 init failed: {:?}", e))
-        .ok();
+    let codes = make_static!([PulseCode::end_marker(); codes_for(LEDS)]);
+    let mut leds = match RmtChannels::new(board.rmt, rmt::CLOCK) {
+        Ok(channels) => Sk6812::new(channels.leds_tx, board.sk6812, LED_BLOCKS)
+            .inspect_err(|e| log::info!("SK6812 init failed: {:?}", e))
+            .ok(),
+        Err(e) => {
+            log::info!("RMT init failed: {:?}", e);
+            None
+        }
+    };
     let mut led_step: u8 = 0;
 
     loop {
@@ -64,14 +77,15 @@ async fn main(spawner: Spawner) {
 
         // Rotate a colour wheel across the 10 SK6812 LEDs on the bottom.
         if let Some(leds) = leds.as_mut() {
-            let mut frame = [Rgb::OFF; 10];
-            for (i, px) in frame.iter_mut().enumerate() {
+            let mut colors = [Rgb::OFF; LEDS];
+            for (i, px) in colors.iter_mut().enumerate() {
                 let (r, g, b) = wheel(led_step.wrapping_add((i as u8) * 25));
                 // ~1/4 brightness — comfortable behind the frosted diffusers.
                 *px = Rgb::new(r >> 2, g >> 2, b >> 2);
             }
-            match leds.write(&frame).await {
-                // Each turn of the wheel (~16 s), so a run sees the lent frame reach the strip.
+            let frame = paint(codes, &colors).expect("codes_for(LEDS) codes");
+            match leds.show(frame).await {
+                // Each turn of the wheel (~16 s), so a run sees a frame go out.
                 Ok(()) if led_step == 0 => log::info!("SK6812 frame written"),
                 Ok(()) => {}
                 Err(e) => log::info!("SK6812 write failed: {:?}", e),

@@ -304,48 +304,6 @@ impl Input {
     }
 }
 
-/// Bring up the WiFi station + embassy-net stack from build-time creds. Returns
-/// `None` when `ssid` is `None` (WiFi disabled) or init fails (logged). The
-/// caller spawns `wifi::wifi_task(runner)` and its own net task. Identical on
-/// both boards.
-pub fn connect_wifi(
-    wifi: esp_hal::peripherals::WIFI<'static>,
-    ssid: Option<&'static str>,
-    password: Option<&'static str>,
-) -> Option<(
-    embassy_net::Stack<'static>,
-    m5stack_core::driver::radio::wifi::WifiControl,
-    m5stack_core::driver::radio::wifi::WifiRunner,
-)> {
-    use m5stack_core::driver::radio::wifi::{
-        self, AuthenticationMethodConfig, IpSetup, StaCredentials,
-    };
-    use static_cell::make_static;
-    let ssid = ssid?;
-    let rng = esp_hal::rng::Rng::new();
-    let seed = ((rng.random() as u64) << 32) | rng.random() as u64;
-    let resources = make_static!(embassy_net::StackResources::<3>::new());
-    // No password now means Open, rather than WPA2 with an empty key.
-    let auth = match password {
-        None => AuthenticationMethodConfig::Open,
-        Some(pw) => match pw.try_into() {
-            Ok(key) => AuthenticationMethodConfig::Wpa2Personal(key),
-            Err(e) => {
-                log::warn!("WiFi password rejected: {e:?}");
-                return None;
-            }
-        },
-    };
-    let creds = StaCredentials { ssid, auth };
-    match wifi::Wifi::new(wifi).and_then(|w| w.into_sta(creds, IpSetup::Dhcp, seed, resources)) {
-        Ok(triple) => Some(triple),
-        Err(e) => {
-            log::warn!("WiFi init failed: {:?}", e);
-            None
-        }
-    }
-}
-
 // --- LVGL display bus (DMA; lvgl bin only) ----------------------------------
 
 #[cfg(feature = "ex-lvgl")]

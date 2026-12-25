@@ -45,7 +45,7 @@ use m5stack_core::board::display::{SCREEN_H, SCREEN_W};
 
 // [YOURS]   placement — which thread, which priority, which core. Not a crate:
 //           in the examples it is `examples/common/sched.rs`, ~60 lines
-//           (priority constants, stack sizes, a `task_create` wrapper) that an
+//           (priority constants, stack sizes, a `ThreadSpawner` wrapper) that an
 //           application copies and then owns, because only it knows what the UI
 //           must yield to.
 use crate::common::sched;
@@ -64,21 +64,16 @@ set_flush_sync(SemaphoreFlushSync::leak_thread());
 sched::raise_app_executor();
 
 // 3. [YOURS] Threads, not the shared executor and not an InterruptExecutor.
-//    `sched::spawn` is a thin wrapper over `esp_radio_rtos_driver::task_create`.
-// SAFETY: both entries run an executor and never return.
-unsafe {
-    sched::spawn("ui-flush", flush_thread, sched::PRIO_FLUSH, sched::FLUSH_STACK, 0);
-    sched::spawn("ui-render", render_thread, sched::PRIO_RENDER, sched::RENDER_STACK,
-                 sched::RENDER_CORE);
-}
+//    `sched::spawn` is a thin wrapper over `esp_rtos::thread::ThreadSpawner`.
+sched::spawn("ui-flush", flush_thread, sched::PRIO_FLUSH, sched::FLUSH_STACK, Cpu::ProCpu);
+sched::spawn("ui-render", render_thread, sched::PRIO_RENDER, sched::RENDER_STACK,
+             sched::RENDER_CORE);
 ```
 
-A thread entry is an `extern "C" fn` and cannot capture, so each one starts its
-own executor and the display reaches the flush side through a `Channel`:
+A thread entry here is a plain `fn`, so each one starts its own executor and the display reaches the flush side through a `Channel`:
 
 ```rust
 // [runtime] thread entry, executor, and the hand-over channel.
-use core::ffi::c_void;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use static_cell::make_static;
@@ -108,8 +103,8 @@ async fn flush_task() -> ! {
     flush_frame_buffer(DISPLAY.receive().await).await
 }
 
-// [runtime] boilerplate: an entry cannot capture, so it starts its own executor.
-extern "C" fn render_thread(_: *mut c_void) {
+// [runtime] boilerplate: each entry starts its own executor.
+fn render_thread() -> ! {
     let exec = make_static!(esp_rtos::embassy::Executor::new());
     exec.run(|s| s.spawn(render_task().expect("spawn render")))
 }
@@ -142,7 +137,7 @@ unchanged; this is a blocking problem, not a throughput one.
 - **Set the frame rate explicitly** — `RenderConfig::with_target_fps`, not
   `lv_conf.h`, so it stays per-application. 31 fps instead of 59 halves the
   render cost.
-- **CoreS3: pin render to the APP core** (`ex-ui-app-core` → `RENDER_CORE = 1`)
+- **CoreS3: pin render to the APP core** (`ex-ui-app-core` → `RENDER_CORE = Cpu::AppCpu`)
   if the application can spare it — PRO 42 % → 12 % for ~20 µs of extra
   cross-core latency. LVGL stays single-threaded; only which core that one
   thread runs on changes.

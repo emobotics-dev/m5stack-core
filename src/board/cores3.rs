@@ -87,7 +87,7 @@ pub(crate) fn configure_power_path_borrowed(i2c0: I2C0<'_>, sda: GPIO12<'_>, scl
 
 fn set_power_path(i2c: &mut I2c<'_, Blocking>) {
     if let Err(e) = configure_cores3_power_path_blocking(i2c, AXP2101_ADDR) {
-        error!("AXP2101 power-path setup failed: {:?}", e);
+        log::error!("AXP2101 power-path setup failed: {:?}", e);
     }
 }
 
@@ -149,7 +149,7 @@ async fn follow_charge_task(i2c: &'static SharedI2cBus) -> ! {
 async fn follow_charge(i2c: &'static SharedI2cBus) -> ! {
     let mut pmic = Axp2101Driver::new(i2c, AXP2101_ADDR);
     if let Err(e) = pmic.enable_battery_adc().await {
-        warn!("PMIC: battery ADC not enabled: {:?}", e);
+        log::warn!("PMIC: battery ADC not enabled: {:?}", e);
     }
     let mut policy = InputLimitPolicy::new();
     loop {
@@ -160,16 +160,18 @@ async fn follow_charge(i2c: &'static SharedI2cBus) -> ! {
                     match pmic.set_input_current_limit(register_limit(limit)).await {
                         Ok(()) => {
                             policy.applied(limit);
-                            info!(
+                            log::info!(
                                 "PMIC: VBUS input limit {} mA (charge done {}, batt {} mV)",
-                                ma, done, mv
+                                ma,
+                                done,
+                                mv
                             );
                         }
-                        Err(e) => warn!("PMIC: VBUS input limit {} mA not set: {:?}", ma, e),
+                        Err(e) => log::warn!("PMIC: VBUS input limit {} mA not set: {:?}", ma, e),
                     }
                 }
             }
-            Err(e) => warn!("PMIC: charge state not read: {:?}", e),
+            Err(e) => log::warn!("PMIC: charge state not read: {:?}", e),
         }
         Timer::after(CHARGE_POLL).await;
     }
@@ -256,15 +258,16 @@ pub async fn power_display_reset(i2c: &'static SharedI2cBus) {
         if aw_fault_inject_active(tries) {
             tries += 1;
             if tries > AW9523B_FALLBACK_TRIES {
-                error!(
+                log::error!(
                     "AW9523B not ready (fault-inject) after {} retries",
                     AW9523B_FALLBACK_TRIES
                 );
                 break;
             }
-            warn!(
+            log::warn!(
                 "[test-fault-inject] AW9523B not-ready simulated; retry {}/{}",
-                tries, AW9523B_FALLBACK_TRIES
+                tries,
+                AW9523B_FALLBACK_TRIES
             );
             Timer::after(Duration::from_millis(AW9523B_FALLBACK_DELAY_MS)).await;
             continue;
@@ -272,22 +275,26 @@ pub async fn power_display_reset(i2c: &'static SharedI2cBus) {
         match aw.init().await {
             Ok(()) => {
                 if tries > 0 {
-                    info!("AW9523B ready after settle + {} retries", tries);
+                    log::info!("AW9523B ready after settle + {} retries", tries);
                 }
                 break;
             }
             Err(e) => {
                 tries += 1;
                 if tries > AW9523B_FALLBACK_TRIES {
-                    error!(
+                    log::error!(
                         "AW9523B not ready after {} ms settle + {} retries: {:?}",
-                        AW9523B_SETTLE_MS, AW9523B_FALLBACK_TRIES, e
+                        AW9523B_SETTLE_MS,
+                        AW9523B_FALLBACK_TRIES,
+                        e
                     );
                     break;
                 }
-                warn!(
+                log::warn!(
                     "AW9523B not ready after settle; retry {}/{}: {:?}",
-                    tries, AW9523B_FALLBACK_TRIES, e
+                    tries,
+                    AW9523B_FALLBACK_TRIES,
+                    e
                 );
                 Timer::after(Duration::from_millis(AW9523B_FALLBACK_DELAY_MS)).await;
             }
@@ -297,13 +304,13 @@ pub async fn power_display_reset(i2c: &'static SharedI2cBus) {
         .configure_cores3_power_path()
         .await
     {
-        error!("AXP2101 power-path setup failed: {:?}", e);
+        log::error!("AXP2101 power-path setup failed: {:?}", e);
     }
     if let Err(e) = aw.lcd_rst_pulse().await {
-        error!("AW9523B LCD RST failed: {:?}", e);
+        log::error!("AW9523B LCD RST failed: {:?}", e);
     }
     if let Err(e) = aw.touch_rst_pulse().await {
-        error!("AW9523B TOUCH RST failed: {:?}", e);
+        log::error!("AW9523B TOUCH RST failed: {:?}", e);
     }
 }
 
@@ -497,7 +504,7 @@ pub struct Board {
     /// USB-Serial-JTAG — the console, and serial-cmd
     /// ([`crate::io::serial_cmd::SerialCmdResources`]).
     pub usb_device: USB_DEVICE<'static>,
-    /// RMT — e.g. the 1-Wire driver ([`crate::io::ow_temp::OnewireResources`]).
+    /// RMT — split it with [`RmtChannels`](crate::board::rmt::RmtChannels).
     pub rmt: RMT<'static>,
     /// PCNT — e.g. pulse counting ([`crate::io::rpm::RpmResources`]).
     pub pcnt: PCNT0_UNIT1<'static>,
@@ -522,7 +529,7 @@ pub struct Board {
     /// [`Aw9523bDriver::arm_touch_interrupt`].
     pub touch_int: AnyPin<'static>,
     /// SK6812 LED bars data pin (M-Bus pin 23 → GPIO13 on CoreS3), driven over
-    /// RMT ([`crate::driver::sk6812::Sk6812Driver`]). The M5GO bottom's 5 V LED
+    /// RMT (`esp32_platform::rmt::sk6812`). The M5GO bottom's 5 V LED
     /// rail is gated by the AW9523B — see `Aw9523bDriver::enable_bus_5v`.
     pub sk6812: AnyPin<'static>,
     /// External SPI PSRAM (~8 MB) — feed to `esp32_platform::mem::psram_map` / `psram_split`

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! RMT channels, handed out one consumer at a time.
 //!
-//! Two on-board peripherals are driven by the RMT: the DS18B20 1-Wire bus
-//! (`driver::ds18b20`, one TX + one RX channel) and the SK6812 light bars on
-//! the M5GO Battery Bottom (`driver::sk6812`, one TX channel). Both drivers
-//! used to take `RMT<'static>` **by value** and both configured channel 0, so
-//! an application could have temperature sensing or light bars and not both —
-//! on hardware whose RMT has eight channels.
+//! Two on-board peripherals are driven by the RMT: the 1-Wire bus on Port B (one
+//! TX + one RX channel) and the SK6812 light bars on the M5GO Battery Bottom
+//! (one TX channel). Their drivers are `esp32_platform::rmt`'s and take channels.
 //!
 //! This splits the peripheral once and names which channel each consumer gets,
 //! so the conflict is resolved where the board knows the answer rather than in
@@ -50,13 +47,9 @@ use esp_hal::{
     time::Rate,
 };
 
-/// The RMT clock the 1-Wire and SK6812 bit timings are both written against.
-const RMT_FREQ_MHZ: u32 = 80;
-
 /// 1-Wire RX channel: any channel on the ESP32, an RX-capable one on the S3.
 ///
-/// Public because `io::ow_temp::OnewireChannels` names the channel in its type,
-/// and that number is the board's to decide.
+/// Public because [`RmtChannels`] names the channel in a type.
 #[cfg(feature = "fire27")]
 pub const OW_RX: u8 = 2;
 #[cfg(feature = "cores3")]
@@ -70,15 +63,6 @@ pub const OW_RX: u8 = 4;
 pub const LED_TX: u8 = 4;
 #[cfg(feature = "cores3")]
 pub const LED_TX: u8 = 1;
-
-/// Blocks a channel-0 owner may claim: every TX block the chip has.
-///
-/// For [`crate::driver::sk6812::Sk6812Driver::new`], which takes the whole
-/// peripheral and so has nothing to share with.
-#[cfg(feature = "fire27")]
-pub const ALL_TX_BLOCKS: u8 = 8;
-#[cfg(feature = "cores3")]
-pub const ALL_TX_BLOCKS: u8 = 4;
 
 /// RMT blocks the LED channel claims, as the module docs explain.
 ///
@@ -94,20 +78,19 @@ pub const LED_BLOCKS: u8 = 3;
 /// Fields are moved out individually — take only what the application drives,
 /// and an unused one costs nothing.
 pub struct RmtChannels {
-    /// 1-Wire TX, for [`crate::driver::ds18b20::Ds18b20Driver::with_channels`].
+    /// 1-Wire TX, for `esp32_platform::rmt::onewire::OneWire::new`.
     pub onewire_tx: ChannelCreator<'static, Async, 0>,
     /// 1-Wire RX, for the same call.
     pub onewire_rx: ChannelCreator<'static, Async, OW_RX>,
-    /// SK6812 TX, for [`crate::driver::sk6812::Sk6812Driver::with_channel`].
+    /// SK6812 TX, for `esp32_platform::rmt::sk6812::Sk6812::new` with [`LED_BLOCKS`].
     pub leds_tx: ChannelCreator<'static, Async, LED_TX>,
 }
 
 impl RmtChannels {
-    /// Initialise the RMT at 80 MHz and split out the channels above.
-    ///
-    /// Call this once, in place of handing `RMT` to a single driver.
-    pub fn new(rmt: RMT<'static>) -> Result<Self, ConfigError> {
-        let rmt = Rmt::new(rmt, Rate::from_mhz(RMT_FREQ_MHZ))?.into_async();
+    /// Initialise the RMT at its drivers' `clock` (`esp32_platform::rmt::CLOCK`) and
+    /// split out the channels above.
+    pub fn new(rmt: RMT<'static>, clock: Rate) -> Result<Self, ConfigError> {
+        let rmt = Rmt::new(rmt, clock)?.into_async();
         Ok(Self {
             onewire_tx: rmt.channel0,
             #[cfg(feature = "fire27")]

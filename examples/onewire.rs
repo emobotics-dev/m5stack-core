@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! DS18B20 1-Wire temperature read over RMT (HIL test for the vendored
-//! `m5stack_core::driver::onewire` / `ds18b20`). **Fire27 only** — the CoreS3
+//! DS18B20 1-Wire temperature read over RMT, by `esp32_platform::rmt::onewire` on
+//! the channels this board gives it. **Fire27 only** — the CoreS3
 //! has no equivalent demo (required-features = ["fire27"]).
 //!
 //! Wiring: DS18B20 sensors on **Port B (black)**, data line on **G26** (the
@@ -22,7 +22,11 @@ use crate::common::board::{self, NAME};
 use crate::common::helpers::{STRIP_BYTES, draw_panel};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
-use m5stack_core::driver::ds18b20::Ds18b20Driver;
+use esp32_platform::rmt::{
+    self,
+    onewire::{Ds18b20, Error, OneWire},
+};
+use m5stack_core::board::rmt::RmtChannels;
 use static_cell::make_static;
 
 // Logging and the panic print come from `common` (esp-println); the app
@@ -38,8 +42,11 @@ async fn main(spawner: Spawner) {
     let strip_buf: &'static mut [u8; STRIP_BYTES] = make_static!([0u8; STRIP_BYTES]);
 
     log::info!("== DS18B20 1-Wire test — data on G26 (Port B / black) ==");
-    let mut ds = match Ds18b20Driver::new(board.rmt, board.m5bus.gpio26) {
-        Ok(d) => d,
+    let bus = RmtChannels::new(board.rmt, rmt::CLOCK)
+        .map_err(Error::Config)
+        .and_then(|ch| OneWire::new(ch.onewire_tx, ch.onewire_rx, board.m5bus.gpio26));
+    let mut ds = match bus {
+        Ok(bus) => Ds18b20::new(bus),
         Err(e) => {
             log::error!("ds18b20 init failed: {:?}", e);
             loop {
@@ -58,13 +65,13 @@ async fn main(spawner: Spawner) {
 
     loop {
         // One pass over the readings: log each sensor and build the screen lines
-        // (short ROM + temperature). DS18B20 addresses are read-once and cached.
+        // (ROM + temperature).
         let mut sensors: alloc::vec::Vec<alloc::string::String> = alloc::vec::Vec::new();
-        let header = match ds.read_all_temperatures().await {
-            Ok(temps) => {
-                for (addr, temp) in temps {
-                    log::info!("  sensor {:#018x} = {} C", addr.0, temp);
-                    sensors.push(alloc::format!("{:#018x} {:.1}C", addr.0, temp));
+        let header = match ds.read().await {
+            Ok(readings) => {
+                for r in readings {
+                    log::info!("  sensor {} = {} C", r.sensor, r.celsius);
+                    sensors.push(alloc::format!("{} {:.1}C", r.sensor, r.celsius));
                 }
                 log::info!("-> found {} DS18B20 sensor(s)", sensors.len());
                 alloc::format!("{} sensor(s)", sensors.len())
