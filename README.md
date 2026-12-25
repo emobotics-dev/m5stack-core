@@ -39,7 +39,6 @@ Exactly one board feature must be enabled. Orthogonal opt-ins:
 | `buttons` | `io::buttons::Buttons` — debounced Fire27 front-panel driver | `async-button` |
 | `heap` | `mem::init_heap` — BSP owns the global heap (DRAM regions + HIL-proven per-board sizes) | `esp-alloc`, `esp-bootloader-esp-idf` |
 | `serial-cmd` | `io::serial_cmd` HIL command endpoint | — |
-| `search-masks` | masked 1-Wire ROM search | — |
 | `ble`/`wifi`/`wifi-sta`/`coex` | radio (see the radio section) | `embassy-net` (sta) |
 
 A binary built on this BSP can be a thin entry shell: `mem::init_heap` owns the
@@ -50,7 +49,8 @@ console and the panic handler, to which the board hands its console port (see
 [Console](#console)), the QIO raise (`esp32_platform::flash::raise_to_qio`,
 CoreS3, after `board::init`), PSRAM (`esp32_platform::mem`), the second core's
 executor (`esp32_platform::app_core`), the RTC watchdog
-(`esp32_platform::watchdog`) and one-block AES (`esp32_platform::aes`).
+(`esp32_platform::watchdog`), one-block AES (`esp32_platform::aes`), and the
+[RMT's drivers](#rmt).
 
 ## Modules
 
@@ -60,12 +60,10 @@ executor (`esp32_platform::app_core`), the RTC watchdog
 |--------|-------------|
 | `pcnt` | Pulse counter wrapper for RPM sensing (`PcntDriver`) |
 | `pps` | Programmable Power Supply I2C driver (0x35) — voltage, current, temperature |
-| `ds18b20` | 1-Wire temperature sensor via RMT (chip-specific RMT channel selection) |
 | `aw9523b` | I2C GPIO expander (CoreS3, 0x58) — LCD/touch reset pulses, M-Bus 5 V enable (`enable_bus_5v`) |
 | `axp2101` | PMIC (CoreS3, 0x34) — backlight voltage, battery ADC, VBUS detection |
 | `ft6336u` | Capacitive touch controller (0x38) — stateless `read_touch()` |
 | `ip5306` | Fire27 / classic-Core battery gauge (I2C 0x75) — coarse battery %, charge / charge-full flags (CoreS3 uses `axp2101` instead) |
-| `sk6812` | M5GO Battery Bottom RGB LED bars (SK6812/WS2812 via RMT) — `write()` a colour frame |
 | `radio` | Shared radio (`esp-radio`). Parent of `radio::ble` (BLE `BleConnector`) and `radio::wifi` (WiFi controller + STA stack) — see [WiFi + BLE](#radio-wifi--ble-driverradio) |
 
 #### M5GO Battery Bottom
@@ -100,6 +98,20 @@ bottom's battery present. The CoreS3-matched bottom is the **Bottom3 (A014-D)**.
 
 Both examples drive a colour-wheel animation on the bars and show the battery
 reading on the LCD (Fire27: IP5306 %; CoreS3: AXP2101 mV).
+
+### RMT
+
+The chip also has the 1-Wire bus, the DS18B20 and the SK6812 strip: `esp32_platform::rmt`.
+The board's part is which channel each gets, so that both run at once:
+
+```rust
+use esp32_platform::rmt::{self, onewire::{Ds18b20, OneWire}, sk6812::Sk6812};
+use m5stack_core::board::rmt::{LED_BLOCKS, RmtChannels};
+
+let ch = RmtChannels::new(board.rmt, rmt::CLOCK)?;
+let sensors = Ds18b20::new(OneWire::new(ch.onewire_tx, ch.onewire_rx, pin)?);
+let leds = Sk6812::new(ch.leds_tx, board.sk6812, LED_BLOCKS)?;
+```
 
 ### Radio: WiFi + BLE (`driver::radio`)
 
@@ -162,7 +174,6 @@ Async task loops using `embassy_time::Ticker` with `fn(...)` callbacks for decou
 |--------|---------------|----------|
 | `rpm` | configurable | `fn(f32)` — RPM value |
 | `pps` | 25 ms slots, 100 ms tick | `fn(&PpsReadings)` + `fn() -> PpsSetpoint` |
-| `ow_temp` | 3 s | `fn(&[(u64, f32)])` — address/temperature pairs |
 | `shared_i2c` | — | `SharedI2cBus` async mutex for multi-task I2C access |
 
 #### Input (`io::buttons`, `io::touch_buttons`)
@@ -336,8 +347,6 @@ pub struct PpsSetpoint { pub voltage: f32, pub current: f32, pub enabled: Option
 // mismatch, read bank. Never returns. See docs/pps-register-map.md.
 pub async fn pps_loop(resources: PpsResources, on_read: fn(&PpsReadings), get_setpoint: fn() -> PpsSetpoint) -> !
 
-// io::ow_temp
-pub async fn ow_loop(resources: OnewireResources<'static>, on_temperatures: fn(&[(u64, f32)]))
 ```
 
 ## Examples
@@ -542,7 +551,7 @@ Currently wired for **CoreS3**; Fire27 is next.
 
 The **library** depends only on **stock** esp-hal family crates (`esp-hal` 1.2,
 `esp-radio` 1.0.0-beta.2, `esp-sync`, `esp-alloc`) — it uses no fork-specific
-API (the 1-Wire-over-RMT driver is vendored in-tree; see `driver::onewire`).
+API.
 esp-radio 1.0.0-beta.2 is upstream main's and not yet on crates.io.
 
 The **examples**, and all local workspace builds, are redirected to a fork —
@@ -573,7 +582,7 @@ fork and the `[patch]` are dropped.
 
 ## Design
 
-- **Chip differences** handled via `#[cfg(feature = "...")]` (e.g. RMT channel in `ds18b20`)
+- **Chip differences** handled via `#[cfg(feature = "...")]` (e.g. the RMT channels in `board::rmt`)
 - **`SharedI2cBus`** wraps `Mutex<CriticalSectionRawMutex, I2c>` and is deliberately
   **not `Send`/`Sync`** — it is for cooperative tasks on one core. `I2c<'static,
   Async>` is `!Send` in esp-hal because an async peripheral's wakers and interrupt

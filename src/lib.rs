@@ -18,7 +18,8 @@
 //!   installs the matching indev without hardcoding the board.
 //!
 //! What knows the chip and no board is `esp32_platform`'s: the console, the QIO
-//! raise, PSRAM, the second core's executor, the RTC watchdog and AES.
+//! raise, PSRAM, the second core's executor, the RTC watchdog, AES, and the RMT's
+//! 1-Wire and LED strip drivers.
 //!
 //! Exactly one board feature must be enabled: `fire27` (xtensa-esp32) or
 //! `cores3` (xtensa-esp32s3). Radio (`ble`/`wifi`/`wifi-sta`/`coex`) and `heap`

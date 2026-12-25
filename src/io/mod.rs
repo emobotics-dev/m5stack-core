@@ -36,8 +36,6 @@ pub const fn input_caps() -> InputCaps {
 
 #[cfg(target_os = "none")]
 pub mod buttons;
-#[cfg(target_os = "none")]
-pub mod ow_temp;
 /// Hardware-free: builds and is tested on the host too.
 pub mod pmic;
 #[cfg(target_os = "none")]

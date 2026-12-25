@@ -47,7 +47,7 @@ env:
   # site covers every optional module. `coex` implies `wifi` + `ble`.
   # Deliberately absent: `test-fault-inject` (bench-only fault injection, never
   # for a consumer) and `wifi-ap` (reserved, unimplemented).
-  DOC_FEATURES: "display,buttons,heap,serial-cmd,search-masks,wifi-sta,coex"
+  DOC_FEATURES: "display,buttons,heap,serial-cmd,wifi-sta,coex"
   # The site is assembled outside the checkout: the publish step turns it into
   # a throwaway git repo, which must not nest inside the workspace one.
   SITE_DIR: /tmp/m5stack-core-doc-site

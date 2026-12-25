@@ -45,9 +45,6 @@ bench = false
 # esp-idf bootloader crate in the graph; a heap-free build never pulls it.
 fire27 = ["esp-hal/esp32", "esp-alloc?/esp32", "esp-radio?/esp32", "esp-sync/esp32", "esp-bootloader-esp-idf?/esp32", "esp-rtos?/esp32"]
 cores3 = ["dep:embassy-executor", "esp-hal/esp32s3", "esp-alloc?/esp32s3", "esp-radio?/esp32s3", "esp-sync/esp32s3", "esp-bootloader-esp-idf?/esp32s3", "esp-rtos?/esp32s3"]
-# Enables the masked 1-Wire ROM search (driver::onewire::Search::new_with_mask),
-# constraining enumeration to addresses matching fixed bits under a mask.
-search-masks = []
 # HIL serial-cmd driver — exposes a Read endpoint over UART0 (fire27) or
 # USB-Serial-JTAG (cores3). Paired with `alternator-regulator/serial-cmd`.
 serial-cmd = []
@@ -372,10 +369,10 @@ aligned               = "0.4.3"
 embedded-hal-async    = "1.0.0"
 # probe_pmic_init: esp-hal's persistent RTC memory takes these atomics, not core's.
 portable-atomic       = "1.15"
-# The examples are applications: the QIO raise, PSRAM, the second core's executor
-# and the RTC watchdog are the chip's, esp32-platform's. Their console stays
+# The examples are applications: the QIO raise, PSRAM, the second core's executor, the
+# RTC watchdog and the RMT drivers are the chip's, esp32-platform's. Their console stays
 # esp-println: probes that block their executor would starve the platform's drain.
-esp32-platform        = { git = "https://github.com/emobotics-dev/esp32-platform.git", rev = "2f0bf18f68c5c6252c7bdfe59c6cc946b5fd96b0", features = ["flash", "heap", "psram", "app-core", "watchdog", "aes"] }
+esp32-platform        = { git = "https://github.com/emobotics-dev/esp32-platform.git", rev = "2f0bf18f68c5c6252c7bdfe59c6cc946b5fd96b0", features = ["flash", "heap", "psram", "app-core", "watchdog", "aes", "rmt"] }
 # The examples' log backend and panic print.
 esp-println           = { version = "0.18", default-features = false, features = ["critical-section", "log-04", "timestamp"] }
 oxivgl               = { workspace = true }

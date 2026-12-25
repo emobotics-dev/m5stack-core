@@ -57,10 +57,9 @@ pub struct Board {
     /// UART0 TX pin (GPIO1).
     pub uart0_tx: AnyPin<'static>,
     /// SK6812 LED bars data pin (M-Bus pin 23 → GPIO15), driven over RMT
-    /// ([`crate::driver::sk6812::Sk6812Driver`]).
+    /// (`esp32_platform::rmt::sk6812`).
     pub sk6812: AnyPin<'static>,
-    /// RMT — SK6812 LED bars or the 1-Wire driver (one owner;
-    /// [`crate::io::ow_temp::OnewireResources`]).
+    /// RMT — split it with [`RmtChannels`](crate::board::rmt::RmtChannels).
     pub rmt: RMT<'static>,
     /// PCNT — e.g. pulse counting ([`crate::io::rpm::RpmResources`]).
     pub pcnt: PCNT0_UNIT1<'static>,

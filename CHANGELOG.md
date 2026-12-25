@@ -18,6 +18,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - `io::watchdog::watchdog_feed_loop` → `esp32_platform::watchdog::feed_loop`.
   - `driver::aes::Aes128` → `esp32_platform::aes::Aes128`.
   - `must_spawn!` → `esp32_platform::must_spawn!`.
+  - `driver::onewire`, `driver::ds18b20`, `io::ow_temp` →
+    `esp32_platform::rmt::onewire` (`OneWire`, `Ds18b20::run`).
+    `driver::sk6812` → `esp32_platform::rmt::sk6812`. They take channels:
+    `board::rmt::RmtChannels` stays, and `RmtChannels::new` takes the drivers'
+    clock, `esp32_platform::rmt::CLOCK`. The masked ROM search is gone, with its
+    feature `search-masks`.
   - The build-time guards (PSRAM at opt-level 0, a linker that mislinks the
     Wi-Fi blobs) run in esp32-platform's build script.
 - **The QIO raise was not released here:** an application on a CoreS3 calls
