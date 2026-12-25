@@ -44,10 +44,9 @@ env:
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
   GIT_TERMINAL_PROMPT: "0"
   # Board-independent features, documented for both boards so the published
-  # site covers every optional module. `coex` implies `wifi` + `ble`.
-  # Deliberately absent: `test-fault-inject` (bench-only fault injection, never
-  # for a consumer) and `wifi-ap` (reserved, unimplemented).
-  DOC_FEATURES: "display,buttons,heap,serial-cmd,wifi-sta,coex"
+  # site covers every optional module. Deliberately absent: `test-fault-inject`
+  # (bench-only fault injection, never for a consumer).
+  DOC_FEATURES: "display,buttons,heap,serial-cmd"
   # The site is assembled outside the checkout: the publish step turns it into
   # a throwaway git repo, which must not nest inside the workspace one.
   SITE_DIR: /tmp/m5stack-core-doc-site

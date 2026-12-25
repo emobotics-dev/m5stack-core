@@ -39,7 +39,6 @@ Exactly one board feature must be enabled. Orthogonal opt-ins:
 | `buttons` | `io::buttons::Buttons` — debounced Fire27 front-panel driver | `async-button` |
 | `heap` | `mem::init_heap` — BSP owns the global heap (DRAM regions + HIL-proven per-board sizes) | `esp-alloc`, `esp-bootloader-esp-idf` |
 | `serial-cmd` | `io::serial_cmd` HIL command endpoint | — |
-| `ble`/`wifi`/`wifi-sta`/`coex` | radio (see the radio section) | `embassy-net` (sta) |
 
 A binary built on this BSP can be a thin entry shell: `mem::init_heap` owns the
 heap sizes and `io::input_caps()` the input model, so per-board boilerplate
@@ -50,7 +49,7 @@ console and the panic handler, to which the board hands its console port (see
 CoreS3, after `board::init`), PSRAM (`esp32_platform::mem`), the second core's
 executor (`esp32_platform::app_core`), the RTC watchdog
 (`esp32_platform::watchdog`), one-block AES (`esp32_platform::aes`), and the
-[RMT's drivers](#rmt).
+[radio and the RMT's drivers](#radio-and-rmt).
 
 ## Modules
 
@@ -64,7 +63,6 @@ executor (`esp32_platform::app_core`), the RTC watchdog
 | `axp2101` | PMIC (CoreS3, 0x34) — backlight voltage, battery ADC, VBUS detection |
 | `ft6336u` | Capacitive touch controller (0x38) — stateless `read_touch()` |
 | `ip5306` | Fire27 / classic-Core battery gauge (I2C 0x75) — coarse battery %, charge / charge-full flags (CoreS3 uses `axp2101` instead) |
-| `radio` | Shared radio (`esp-radio`). Parent of `radio::ble` (BLE `BleConnector`) and `radio::wifi` (WiFi controller + STA stack) — see [WiFi + BLE](#radio-wifi--ble-driverradio) |
 
 #### M5GO Battery Bottom
 
@@ -99,9 +97,15 @@ bottom's battery present. The CoreS3-matched bottom is the **Bottom3 (A014-D)**.
 Both examples drive a colour-wheel animation on the bars and show the battery
 reading on the LCD (Fire27: IP5306 %; CoreS3: AXP2101 mV).
 
-### RMT
+### Radio and RMT
 
-The chip also has the 1-Wire bus, the DS18B20 and the SK6812 strip: `esp32_platform::rmt`.
+The radio is the chip's: Wi-Fi with an IP stack and the BLE controller are
+[`esp32-platform-radio`](https://github.com/emobotics-dev/esp32-platform)'s. The
+board hands over the peripherals, `board.wifi` and `board.bt`; see `wifi_sta` and
+`coex` for the two in use. **Fire27 cannot DMA from PSRAM**: keep socket buffers
+in internal RAM there.
+
+So are the 1-Wire bus, the DS18B20 and the SK6812 strip: `esp32_platform::rmt`.
 The board's part is which channel each gets, so that both run at once:
 
 ```rust
@@ -112,59 +116,6 @@ let ch = RmtChannels::new(board.rmt, rmt::CLOCK)?;
 let sensors = Ds18b20::new(OneWire::new(ch.onewire_tx, ch.onewire_rx, pin)?);
 let leds = Sk6812::new(ch.leds_tx, board.sk6812, LED_BLOCKS)?;
 ```
-
-### Radio: WiFi + BLE (`driver::radio`)
-
-The on-package radio is shared between **BLE** and **WiFi**, modelled as
-sub-modules of `driver::radio` and gated by cargo features so a binary only
-compiles (and pays the RAM for) the radios it uses. All WiFi is `async`.
-
-| Feature    | Enables | Pulls in |
-|------------|---------|----------|
-| `ble`      | `radio::ble::BleRadio` — `BleConnector` (HCI transport) | — |
-| `wifi`     | `radio::wifi::Wifi` — controller + `scan()` (no IP stack) | — |
-| `wifi-sta` | `Wifi::into_sta()` → `embassy_net::Stack` (STA + DHCP/static) | `embassy-net` |
-| `wifi-ap`  | reserved for AP mode (not yet implemented) | `embassy-net` |
-| `coex`     | run BLE and WiFi simultaneously (implies `wifi` + `ble`) | extra RAM |
-
-The BSP exposes only the BLE *controller* (`BleConnector`); the BLE host stack
-(`trouble-host`) is an application dependency — see the cores3 coex example. On
-this esp-hal 1.2 line `BleConnector` speaks **bt-hci 0.9**, so pair it with
-`trouble-host` 0.7 (the 0.6 / bt-hci 0.8 line no longer binds). `coex` costs
-significant heap (~96 KB reclaimed on ESP32); enable it only when both radios run
-together. `esp_rtos::start(..)` must run before any radio is created.
-
-**STA bring-up.** The BSP owns the controller + net runner; the app supplies a
-`seed` (from its own TRNG — the BSP leaves `RNG`/`ADC1` free) and a
-`static`-lifetime `StackResources`, then spawns one task:
-
-```rust
-use m5stack_core::driver::radio::wifi::{
-    self, AuthenticationMethodConfig, IpSetup, StaCredentials,
-};
-
-let wifi = wifi::Wifi::new(peripherals.WIFI)?;
-let (stack, control, runner) = wifi.into_sta(
-    // The key lives in the auth variant that uses one; `Open` takes none.
-    StaCredentials { ssid, auth: AuthenticationMethodConfig::Wpa2Personal(password.try_into()?) },
-    IpSetup::Dhcp,                                       // or IpSetup::Static(..)
-    seed,
-    make_static!(embassy_net::StackResources::<3>::new()),
-)?;
-spawner.spawn(wifi::wifi_task(runner).unwrap());        // manages assoc + runs the stack
-stack.wait_config_up().await;                           // IP acquired
-let aps = control.scan().await?;                        // scan while associated
-```
-
-`wifi_task` is the single owner of the controller: it auto-connects, reconnects
-on link loss, and serves `WifiControl` commands (`scan`/`connect`/`disconnect`)
-so scanning never races association. Scan-only firmware can skip `wifi-sta` and
-call `Wifi::scan()` directly. AP mode is a planned extension point (`into_ap` +
-`Config::AccessPoint`).
-
-Variant note: the esp-radio WiFi API is identical on both chips; only RAM
-differs. The `ControllerConfig` RX buffers are trimmed on Fire27 (ESP32). **Fire27
-cannot DMA from PSRAM** — keep `StackResources`/socket buffers in internal RAM.
 
 ### IO Tasks (`io::`)
 
@@ -389,7 +340,7 @@ per target directory.
 | `display`  | unified front-panel events (Fire27 buttons / CoreS3 touch) + `input_caps()` | — |
 | `i2c_scan` | I2C bus scan (0x08..0x77), addresses on LCD                     | — |
 | `m5go`     | SK6812 LED colour-wheel (M-Bus pin 23) + battery readout        | M5GO bottom attached |
-| `wifi_sta` | WiFi STA + DHCP + AP scan, IP on LCD                            | `WIFI_SSID`/`WIFI_PASSWORD` |
+| `wifi_sta` | WiFi STA + DHCP, IP on LCD                                      | `WIFI_SSID`/`WIFI_PASSWORD` |
 | `onewire`  | DS18B20 1-Wire temperature read over RMT (G26)                  | **Fire27 only** |
 | `lvgl`     | LVGL (oxivgl) UI: 3 focusable buttons navigated by the front panel + frame counter (**shared-executor pipeline** — input demo, not the model to copy) | `ex-lvgl` |
 | `lvgl_threads` | **the render/flush threading pattern to copy** (#63) — see [docs](docs/lvgl-render-pipeline.md) | `ex-lvgl` |
@@ -432,7 +383,7 @@ Notes on building:
 - **The sensor/peripheral demos all render through one `common::draw_panel`**
   (a cyan board/title header + body lines) so they look alike, and each shows
   everything it has *on screen* — not just the console (`onewire` displays the
-  sensor ROMs + °C; `wifi_sta`/`coex` show the nearby-AP scan). `display` and
+  sensor ROMs + °C; `coex` the BLE peers). `display` and
   `lvgl` keep their own rendering.
 
 ```bash
@@ -441,7 +392,7 @@ cargo +esp run --release --example lvgl --features "ex-fire27,ex-lvgl"
 cargo +esp run --release --example coex --features "ex-fire27,ex-coex"
 # CoreS3:
 cargo +esp run --release --example coex \
-  --no-default-features --features cores3,coex --target xtensa-esp32s3-none-elf
+  --no-default-features --features ex-cores3,ex-coex --target xtensa-esp32s3-none-elf
 ```
 
 GPIO — **Fire27**: I2C SDA=21/SCL=22, SPI CLK=18/MOSI=23/MISO=19, Display
@@ -550,9 +501,8 @@ Currently wired for **CoreS3**; Fire27 is next.
 ## Dependencies & the esp-hal fork
 
 The **library** depends only on **stock** esp-hal family crates (`esp-hal` 1.2,
-`esp-radio` 1.0.0-beta.2, `esp-sync`, `esp-alloc`) — it uses no fork-specific
-API.
-esp-radio 1.0.0-beta.2 is upstream main's and not yet on crates.io.
+`esp-sync`, `esp-alloc`). The PCNT's per-unit peripherals are in the fork and in
+esp-hal 1.3, not in 1.2: until this crate requires 1.3, take it from git.
 
 The **examples**, and all local workspace builds, are redirected to a fork —
 [`emobotics-dev/esp-hal`](https://github.com/emobotics-dev/esp-hal/tree/local-main) —

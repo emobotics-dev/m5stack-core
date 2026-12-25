@@ -32,8 +32,7 @@ use crate::common::{ble, net};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::system::Cpu;
-use m5stack_core::driver::radio::ble::BleRadio;
-use m5stack_core::driver::radio::wifi;
+use esp32_platform_radio::ble::{Activity, controller};
 use m5stack_core::io::shared_i2c::SharedI2cBus;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -102,19 +101,15 @@ async fn main(spawner: Spawner) {
     );
 
     // --- WiFi STA + net activity: full coex load (the original #10 context) ---
-    match board::connect_wifi(board.wifi, WIFI_SSID, WIFI_PASSWORD) {
-        Some((stack, control, runner)) => {
-            spawner.spawn(wifi::wifi_task(runner).unwrap());
-            spawner.spawn(net::net_demo(stack, control).unwrap());
-            log::info!("nack_repro-irq: WiFi STA + net started (coex)");
-        }
+    match net::join(spawner, board.wifi, WIFI_SSID, WIFI_PASSWORD) {
+        Some(_) => log::info!("nack_repro-irq: WiFi STA + net started (coex)"),
         None => log::warn!("nack_repro-irq: WiFi disabled (no creds) — BLE-only"),
     }
 
     // --- BLE scanner: RWBLE on PRO (radio controller IRQ, level 1) ---
-    match BleRadio::new(board.bt) {
-        Ok(radio) => {
-            spawner.spawn(ble::ble_scan_task(radio).unwrap());
+    match controller(board.bt, Activity::default()) {
+        Ok(ble) => {
+            spawner.spawn(ble::ble_scan_task(ble).unwrap());
             log::info!("nack_repro-irq: BLE scanner started (RWBLE on PRO)");
         }
         Err(e) => log::warn!(

@@ -25,8 +25,7 @@ use crate::common::helpers::{STRIP_BYTES, draw_panel};
 use crate::common::{ble, net};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
-use m5stack_core::driver::radio::ble::BleRadio;
-use m5stack_core::driver::radio::wifi;
+use esp32_platform_radio::ble::{Activity, controller};
 use static_cell::make_static;
 
 // Logging and the panic print come from `common` (esp-println); the app
@@ -43,20 +42,12 @@ async fn main(spawner: Spawner) {
     common::boot!(board, Coex);
 
     // --- WiFi (STA + DHCP) ---
-    let mut wifi_stack: Option<embassy_net::Stack<'static>> = None;
-    match board::connect_wifi(board.wifi, WIFI_SSID, WIFI_PASSWORD) {
-        Some((stack, control, runner)) => {
-            wifi_stack = Some(stack);
-            spawner.spawn(wifi::wifi_task(runner).unwrap());
-            spawner.spawn(net::net_demo(stack, control).unwrap());
-        }
-        None => log::info!("WiFi disabled (set WIFI_SSID/WIFI_PASSWORD to enable)"),
-    }
+    let wifi_stack = net::join(spawner, board.wifi, WIFI_SSID, WIFI_PASSWORD);
 
     // --- BLE peer-MAC scanner (coexistence) ---
-    match BleRadio::new(board.bt) {
-        Ok(radio) => {
-            spawner.spawn(ble::ble_scan_task(radio).unwrap());
+    match controller(board.bt, Activity::default()) {
+        Ok(ble) => {
+            spawner.spawn(ble::ble_scan_task(ble).unwrap());
         }
         Err(e) => log::info!("BLE init failed: {:?}", e),
     }
@@ -65,7 +56,7 @@ async fn main(spawner: Spawner) {
 
     let strip_buf: &'static mut [u8; STRIP_BYTES] = make_static!([0u8; STRIP_BYTES]);
 
-    // --- Status loop: DHCP IP, discovered BLE peer MACs, and nearby APs ---
+    // --- Status loop: DHCP IP and discovered BLE peer MACs ---
     loop {
         let mut lines: alloc::vec::Vec<alloc::string::String> = alloc::vec::Vec::new();
         match wifi_stack.and_then(|s| s.config_v4()) {
@@ -88,13 +79,6 @@ async fn main(spawner: Spawner) {
                 mac[1],
                 mac[0]
             ));
-        }
-        let aps = net::scan_lines();
-        if !aps.is_empty() {
-            lines.push(alloc::string::String::from("APs:"));
-            for ap in &aps {
-                lines.push(alloc::string::String::from(ap.as_str()));
-            }
         }
         let refs: alloc::vec::Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
         draw_panel(&mut display, &mut strip_buf[..], NAME, "WiFi+BLE", &refs).await;

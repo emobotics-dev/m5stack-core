@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! BLE peer-MAC scanner for the coexistence smoke test.
 //!
-//! Runs the `trouble-host` central role on the BSP's `BleRadio` connector and
+//! Runs the `trouble-host` central role on esp32-platform-radio's controller and
 //! records the address of every advertiser it sees into a shared list, which the
 //! main task renders next to the WiFi IP. No payload decoding — just MACs.
 
@@ -10,9 +10,9 @@ use core::cell::RefCell;
 use embassy_futures::join::join;
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
 use embassy_time::{Duration, Timer};
+use esp_radio::ble::controller::BleConnector;
 use heapless::Deque;
 use log::{info, warn};
-use m5stack_core::driver::radio::ble::BleRadio;
 use trouble_host::prelude::*;
 
 const PEERS_MAX: usize = 16;
@@ -61,8 +61,8 @@ impl EventHandler for PeerCollector {
 
 /// Run a passive BLE scan forever, collecting peer MACs (coexists with WiFi).
 #[embassy_executor::task]
-pub async fn ble_scan_task(ble: BleRadio) {
-    let controller: ExternalController<_, 1> = ExternalController::new(ble.ble_connector);
+pub async fn ble_scan_task(connector: BleConnector<'static>) {
+    let controller: ExternalController<_, 1> = ExternalController::new(connector);
 
     // Fixed local random address — fine for a test device.
     let address = Address::random([0xff, 0x8f, 0x1b, 0x05, 0xe4, 0xff]);

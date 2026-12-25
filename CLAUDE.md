@@ -5,36 +5,21 @@ This file captures the non-obvious constraints; see `README.md` for the API tour
 
 ## The publish gate (most important invariant)
 
-> **Publishing is BLOCKED on the esp-hal 1.2 stack, upstream, and no change
-> here can unblock it.** `esp-radio` is a dependency (optional since the radio features enable it, which
-> does not change this), and **no
-> published esp-radio accepts esp-hal 1.2**: the newest, `1.0.0-beta.0`,
-> still names the 1.1 series. So `cargo package` cannot resolve the stock graph,
-> and part 1 of the gate fails by construction.
->
-> This is not a defect in this crate and there is no workaround: making
-> esp-radio `optional` does **not** help, because cargo resolves optional
-> dependencies into the lockfile anyway (tried, measured, reverted). Local and
-> example builds are unaffected — `[patch]` gives them the fork, whose esp-radio
-> does track 1.2.
+> **Publishing waits for esp-hal 1.3.** The library uses the PCNT's per-unit
+> peripherals (`PCNT0_UNIT1`), which the fork has and the published 1.2.3 does
+> not; 1.3.0 does. So `cargo package` resolves, and part 3 of the gate, building
+> the packaged crate, fails. It opens when this crate requires 1.3, which the
+> fork has to reach first. esp-radio, the blocker before, is no longer a
+> dependency: the radio is esp32-platform's.
 >
 > **0.7.0 therefore ships from git, and that is the decision, not a hold.**
 > Consumers take a `git` + `tag` dependency; `[patch.crates-io]` already gives
 > every build the fork, so a git consumer gets exactly what CI and HIL tested.
-> Releasing means: bump, changelog, tag, push to both remotes. No
-> `cargo publish` step — it cannot resolve, and re-checking each release
-> whether it can is the only thing that changes that.
+> Releasing means: bump, changelog, tag, push to both remotes.
 >
-> Re-check **esp-radio**, not esp-hal — the same crate that gated
-> `trouble-host` before it. esp-hal itself is no longer a reason to wait: 1.2 is
-> published stable and this crate requires it as `1.2`. Do not exact-pin it — an
-> exact pin cannot accept a patch release, and the duplicate that follows
-> surfaces as an `esp-riscv-rt` links collision naming nothing useful.
->
-> Making esp-radio `optional` does not rescue publishing: cargo resolves
-> optional dependencies into the lockfile regardless. Measured on the 1.2 stack,
-> not inherited — the conflict returns unchanged.
-
+> Do not exact-pin esp-hal — an exact pin cannot accept a patch release, and the
+> duplicate that follows surfaces as an `esp-riscv-rt` links collision naming
+> nothing useful.
 
 `m5stack-core` publishes to crates.io. The **library** (`src/`, `[dependencies]`)
 must therefore resolve **entirely from crates.io** — no `git =` / `path =` deps.
@@ -90,7 +75,7 @@ must therefore resolve **entirely from crates.io** — no `git =` / `path =` dep
 
 **Latest-and-greatest, except where the esp-hal 1.2 stack forbids it.** Track
 the newest version of everything; the only legitimate reason to hold a dep back
-is a constraint imposed by esp-hal/esp-radio/esp-alloc/esp-sync (or by another
+is a constraint imposed by esp-hal/esp-alloc/esp-sync (or by another
 dep that is itself already at its latest).
 
 A hold must say *why*, inline, and the reason must be **verified rather than
@@ -130,11 +115,6 @@ each asserting a line the board must print (`--set ui` adds the `lvgl` demo,
 deliberately: it is the pattern applications are built on, so a regression
 there is a regression for every consumer.
 
-**`--set pair` runs both boards at once** (`tools/hil-wifi-pair.sh`): CoreS3
-beacons a soft-AP, Fire27 joins it, and each must report the other. Neither
-line can appear without the other board doing its half, so it needs no external
-network and no credentials in the build — which is what makes the WiFi path
-testable on this bench at all.
 Run it after touching anything board-level; a case passes because the board
 emitted its own evidence, not because flashing returned 0.
 
@@ -274,10 +254,8 @@ Pre-1.0 semver as Cargo interprets it: **breaking → bump minor (`0.x`), additi
    reaching `origin` *is* what ships: `git push origin master --tags`. (GitHub
    master is force-synced from Forgejo — see Layout; a `master` ruleset may need
    lifting for a force-push if history was rewritten.)
-5. No `cargo publish`. See the publish gate above — `esp-radio`'s crates.io
-   artifact makes the stock graph unresolvable, and that is upstream's to fix.
-   Re-check it each release; when it resolves, publishing becomes an addition to
-   this list rather than a change to it. (When that day comes: `--no-verify`,
+5. No `cargo publish` until the crate requires esp-hal 1.3. See the publish gate
+   above; publishing is then an addition to this list, not a change to it. (When that day comes: `--no-verify`,
    because the crate needs an explicit board feature + xtensa target, so cargo's
    host verify-build cannot run.)
 
@@ -306,7 +284,7 @@ and self-hosts too; that's the precedent. See #36.)
 
 - `src/board/` — per-board pin wiring + bring-up (`fire27`, `cores3`, `spi2`,
   `display`). `src/io/` — buttons, sensor loops. `src/mem.rs` —
-  the global heap's per-board sizes. `src/driver/` — onewire, radio, etc.
+  the global heap's per-board sizes. `src/driver/` — the I2C chips on the boards, PCNT.
 - `examples/` — cargo-native examples of *this* crate: `examples/<name>.rs` for
   single-file ones, `examples/<name>/main.rs` for multi-file. `examples/common/`
   has no `main.rs`, so cargo ignores it and it holds the shared framework, which

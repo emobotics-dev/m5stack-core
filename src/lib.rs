@@ -18,21 +18,19 @@
 //!   installs the matching indev without hardcoding the board.
 //!
 //! What knows the chip and no board is `esp32_platform`'s: the console, the QIO
-//! raise, PSRAM, the second core's executor, the RTC watchdog, AES, and the RMT's
-//! 1-Wire and LED strip drivers.
+//! raise, PSRAM, the second core's executor, the RTC watchdog, AES, the RMT's
+//! 1-Wire and LED strip drivers, and (`esp32_platform_radio`) Wi-Fi and BLE.
 //!
 //! Exactly one board feature must be enabled: `fire27` (xtensa-esp32) or
-//! `cores3` (xtensa-esp32s3). Radio (`ble`/`wifi`/`wifi-sta`/`coex`) and `heap`
-//! are orthogonal opt-ins. See the README for the full feature matrix and usage
+//! `cores3` (xtensa-esp32s3). See the README for the full feature matrix and usage
 //! examples.
 // `no_std` except for host tests: only the hardware-free modules build there
 // (everything touching the chip is gated on `target_os = "none"` below).
 #![cfg_attr(not(test), no_std)]
-// `#[embassy_executor::task]` expands to an associated-type `impl Trait`. Only
-// `wifi::sta::wifi_task` and the CoreS3's input-limit task need it, so gating on
-// their features keeps every other build free of an unused-feature warning.
+// `#[embassy_executor::task]` expands to an associated-type `impl Trait`. Only the
+// CoreS3's input-limit task needs it, and an unused feature is a warning.
 #![cfg_attr(
-    any(feature = "wifi-sta", all(feature = "cores3", target_os = "none")),
+    all(feature = "cores3", target_os = "none"),
     feature(impl_trait_in_assoc_type)
 )]
 // Link-only: pins esp-rom-sys to the version esp-hal's code actually needs

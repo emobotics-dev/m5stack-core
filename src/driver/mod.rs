@@ -5,4 +5,3 @@ pub mod ft6336u;
 pub mod ip5306;
 pub mod pcnt;
 pub mod pps;
-pub mod radio;
