@@ -41,10 +41,6 @@
 use esp_rom_sys as _;
 
 #[cfg(target_os = "none")]
-#[macro_use]
-mod fmt;
-
-#[cfg(target_os = "none")]
 pub mod board;
 #[cfg(target_os = "none")]
 pub mod driver;

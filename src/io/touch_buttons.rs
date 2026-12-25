@@ -270,14 +270,14 @@ impl TouchButtons {
         loop {
             match ft6336u::read_touch(self.i2c).await {
                 Ok(_) => {
-                    info!("FT6336U found at 0x{:02X}", ft6336u::ADDR);
+                    log::info!("FT6336U found at 0x{:02X}", ft6336u::ADDR);
                     self.probed = true;
                     return;
                 }
                 Err(e) => {
                     attempts += 1;
                     if attempts <= 3 || attempts.is_multiple_of(50) {
-                        warn!("FT6336U probe #{}: {:?}", attempts, e);
+                        log::warn!("FT6336U probe #{}: {:?}", attempts, e);
                     }
                 }
             }
@@ -297,7 +297,7 @@ impl TouchButtons {
             let touch = match ft6336u::read_touch(self.i2c).await {
                 Ok(t) => t,
                 Err(e) => {
-                    warn!("touch I2C err: {:?}", e);
+                    log::warn!("touch I2C err: {:?}", e);
                     continue;
                 }
             };

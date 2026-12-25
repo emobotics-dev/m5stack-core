@@ -135,7 +135,7 @@ const fn aldo_code(index: usize) -> u8 {
 
 fn log_dcdc1(reg: u8) {
     let set = reg & DCDC1_CODE_BITS;
-    info!(
+    log::info!(
         "AXP2101 DCDC1 (VDD_3V3) at {} mV (reg 0x{:02x} = 0x{:02x})",
         1500 + 100 * u16::from(set),
         REG_DCDC1_VOL,
@@ -153,7 +153,7 @@ pub fn configure_cores3_power_path_blocking(
         let old = read_reg_blocking(i2c, address, reg)?;
         let new = to(old);
         if old != new {
-            info!("AXP2101 reg 0x{reg:02x}: 0x{old:02x} -> 0x{new:02x}");
+            log::info!("AXP2101 reg 0x{reg:02x}: 0x{old:02x} -> 0x{new:02x}");
             i2c.write(address, &[reg, new])?;
         }
     }
@@ -188,12 +188,12 @@ impl Axp2101Driver {
             .await
             .write_read_async(self.address, &[reg], &mut buf)
             .await?;
-        debug!("AXP2101 rd 0x{:02x} = 0x{:02x}", reg, buf[0]);
+        log::debug!("AXP2101 rd 0x{:02x} = 0x{:02x}", reg, buf[0]);
         Ok(buf[0])
     }
 
     async fn write_reg(&mut self, reg: u8, value: u8) -> Result<(), Axp2101Error> {
-        debug!("AXP2101 wr 0x{:02x} = 0x{:02x}", reg, value);
+        log::debug!("AXP2101 wr 0x{:02x} = 0x{:02x}", reg, value);
         self.i2c
             .lock()
             .await
@@ -210,9 +210,11 @@ impl Axp2101Driver {
             return Err(Axp2101Error::VoltageOutOfRange);
         }
         let vol_val = ((mv - DLDO1_VOL_MIN_MV) / DLDO1_VOL_STEP_MV) as u8;
-        debug!(
+        log::debug!(
             "AXP2101 DLDO1 enabled={} {}mV (reg_val={})",
-            enabled, mv, vol_val
+            enabled,
+            mv,
+            vol_val
         );
         self.write_reg(REG_DLDO1_VOL, vol_val).await?;
 
@@ -268,7 +270,7 @@ impl Axp2101Driver {
             .await
             .write_read_async(self.address, &[REG_VBAT_H + 1], &mut lo_buf)
             .await?;
-        debug!("AXP2101 rd 0x{:02x} = 0x{:02x}", REG_VBAT_H + 1, lo_buf[0]);
+        log::debug!("AXP2101 rd 0x{:02x} = 0x{:02x}", REG_VBAT_H + 1, lo_buf[0]);
         let raw = ((hi as u16 & 0x3F) << 8) | lo_buf[0] as u16;
         Ok(raw)
     }
@@ -311,7 +313,7 @@ impl Axp2101Driver {
     /// value a power-on left there is what a later fault report has to be read against.
     async fn set_reg(&mut self, reg: u8, old: u8, new: u8) -> Result<(), Axp2101Error> {
         if old != new {
-            info!("AXP2101 reg 0x{reg:02x}: 0x{old:02x} -> 0x{new:02x}");
+            log::info!("AXP2101 reg 0x{reg:02x}: 0x{old:02x} -> 0x{new:02x}");
             self.write_reg(reg, new).await?;
         }
         Ok(())

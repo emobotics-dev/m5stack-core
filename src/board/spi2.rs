@@ -505,7 +505,7 @@ mod devices {
             // transaction: the card may be holding the bus. A lost frame costs a
             // redraw, and the card path degrades the same way.
             let Ok(permit) = SPI2_FAIR.acquire(1).await else {
-                warn!("SPI2: waiter queue full, display dropped a frame");
+                log::warn!("SPI2: waiter queue full, display dropped a frame");
                 return None;
             };
             permits::DISP_GOT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -533,7 +533,7 @@ mod devices {
         fn end(self) {
             let total = self.queued.elapsed();
             if total.as_millis() > 100 {
-                warn!(
+                log::warn!(
                     "SPI2: display transaction {} ms ({} ms of it waiting for the bus)",
                     total.as_millis(),
                     self.waited.as_millis()
@@ -745,7 +745,7 @@ mod devices {
             let permit = match SPI2_FAIR.acquire(1).await {
                 Ok(p) => p,
                 Err(_) => {
-                    warn!("SPI2: waiter queue full, card could not take the bus");
+                    log::warn!("SPI2: waiter queue full, card could not take the bus");
                     return None;
                 }
             };
@@ -756,7 +756,7 @@ mod devices {
             // erase busy poll, which acquires ~1000x/s.
             let was_foreign = !bus.card_configured;
             if let Err(e) = bus.configure_for_card(&cfg).await {
-                warn!("SPI2: card bus config rejected: {e:?}");
+                log::warn!("SPI2: card bus config rejected: {e:?}");
             }
             if was_foreign {
                 // CoreS3: GPIO35 is MISO *and* the display's DC line. A panel
@@ -1068,7 +1068,7 @@ mod devices {
             // is not a multiple of 4 takes the copy path that can stop raising
             // `TransferDone`. 96 clocks still satisfies the spec's >=74.
             if let Err(e) = self.bus.write(&[0xFF; 12]) {
-                warn!("SD power-up idle clock failed: {e:?}");
+                log::warn!("SD power-up idle clock failed: {e:?}");
             }
             let card_cs = PresenceCs {
                 pin: card_cs,
