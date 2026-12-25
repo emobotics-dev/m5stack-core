@@ -86,13 +86,6 @@ jobs:
             exit 1
           fi
           echo "devcontainer (esp-dev) and CI (esp-ci) share ci-images $ci"
-      - name: Dependencies resolve from public repositories
-        run: |
-          # A git dependency on the org's Forgejo cannot be fetched outside it.
-          if grep -rn --include=Cargo.toml 'git *= *"http://forgejo' .; then
-            echo "A git dependency points at Forgejo; pin it from github.com/emobotics-dev."
-            exit 1
-          fi
       - name: Build lib (fire27 / ESP32)
         run: cargo build --release --features fire27
       # Without a radio feature, nothing else names esp-alloc's chip.
@@ -265,6 +258,25 @@ jobs:
       # `cd /tmp` deliberately inverts the rule the `host` leg above states.
       # Miri builds its own MIR-only sysroot by running cargo in the CURRENT
       # DIRECTORY, so inside the repo it inherits `build-std` from
+  # ── pins ────────────────────────────────────────────────────────────────────
+  # Its own job: a stacked PR pins its sibling's Forgejo commit until merge time, and
+  # this stays red, without hiding the builds, until the pin is swapped.
+  public-pins:
+    name: pins are public
+    runs-on: [rust, esp32]
+    container: ghcr.io/emobotics-dev/ci-images/esp-ci:v10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Dependencies resolve from public repositories
+        run: |
+          # A git dependency on the org's Forgejo cannot be fetched outside it.
+          if grep -rn --include=Cargo.toml 'git *= *"http://forgejo' .; then
+            echo "A git dependency points at Forgejo; pin it from github.com/emobotics-dev."
+            exit 1
+          fi
+
       # .cargo/config.toml, stacks it on the sysroot's own `core`, and dies with
       # E0464 "multiple candidates for `rmeta` dependency `core`". Outside the
       # tree no repo config applies — which is what is wanted, because nightly
@@ -282,6 +294,7 @@ jobs:
     if: always()
     needs:
       - fire27-lib
+      - public-pins
       - fire27-full
       - fire27-examples
       - cores3-lib
@@ -297,6 +310,7 @@ jobs:
         env:
           LEG_RESULTS: >-
             fire27-lib=${{ needs.fire27-lib.result }}
+            public-pins=${{ needs.public-pins.result }}
             fire27-full=${{ needs.fire27-full.result }}
             fire27-examples=${{ needs.fire27-examples.result }}
             cores3-lib=${{ needs.cores3-lib.result }}
