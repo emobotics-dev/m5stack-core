@@ -81,7 +81,6 @@ pub extern "C" fn lv_thread_init(
         unsafe { CStr::from_ptr(name) }.to_str().unwrap_or("lvgl")
     };
     THREADS.fetch_add(1, Relaxed);
-    let core = sched::RENDER_CORE;
     // SAFETY: LVGL's render thread callback loops forever; the task is never
     // deleted while LVGL is running.
     unsafe {
@@ -89,8 +88,8 @@ pub extern "C" fn lv_thread_init(
             name,
             callback,
             user_data,
-            sched::PRIO_RENDER,
-            Some(core),
+            sched::PRIO_RENDER as u32,
+            Some(sched::RENDER_CORE as u32),
             stack_size,
         );
         thread.task = task.as_ptr() as *mut c_void;

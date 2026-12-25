@@ -5,7 +5,8 @@
 //! preempt *everything*, which is backwards — latency-sensitive work has to win.
 //! A thread is preemptible by priority in both directions.
 
-use core::ffi::c_void;
+use esp_hal::system::Cpu;
+use esp_rtos::thread::ThreadSpawner;
 
 /// Task priorities. `#[esp_rtos::main]` starts at 0 — the **lowest** — so the app
 /// executor must be raised explicitly or the UI threads would outrank the very
@@ -15,8 +16,8 @@ use core::ffi::c_void;
 /// created at the priority the blob asks for (ESP-IDF convention puts them in the
 /// low 20s), so keeping the UI down here means it cannot starve the radio.
 pub const PRIO_APP: usize = 3;
-pub const PRIO_FLUSH: u32 = 2;
-pub const PRIO_RENDER: u32 = 1;
+pub const PRIO_FLUSH: usize = 2;
+pub const PRIO_RENDER: usize = 1;
 
 /// LVGL's draw path is the deep one; the flush side only moves bytes. Sized from
 /// oxicharge#93's measurements (20 KiB render / 8 KiB flush, ~27.7 kB and 8.6 kB
@@ -33,29 +34,17 @@ pub fn raise_app_executor() {
 /// one thread makes every LVGL call; `ui-app-core` only changes which core that
 /// thread sits on, moving the rasterisation cost off PRO.
 #[cfg(feature = "ex-ui-app-core")]
-pub const RENDER_CORE: u32 = 1;
+pub const RENDER_CORE: Cpu = Cpu::AppCpu;
 #[cfg(not(feature = "ex-ui-app-core"))]
-pub const RENDER_CORE: u32 = 0;
+pub const RENDER_CORE: Cpu = Cpu::ProCpu;
 
 /// Spawn a native thread pinned to `core`.
-///
-/// # Safety
-/// `entry` must never return: the thread is never joined and never deleted.
-pub unsafe fn spawn(
-    name: &str,
-    entry: extern "C" fn(*mut c_void),
-    prio: u32,
-    stack: usize,
-    core: u32,
-) {
-    unsafe {
-        esp_radio_rtos_driver::task_create(
-            name,
-            entry,
-            core::ptr::null_mut(),
-            prio,
-            Some(core),
-            stack,
-        );
-    }
+pub fn spawn(name: &'static str, entry: fn() -> !, prio: usize, stack: usize, core: Cpu) {
+    drop(
+        ThreadSpawner::new(stack)
+            .with_name(name)
+            .with_priority(prio)
+            .with_pinned_to(core)
+            .spawn(entry),
+    );
 }

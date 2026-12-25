@@ -31,8 +31,6 @@
 mod common;
 mod view;
 
-use core::ffi::c_void;
-
 use crate::common::board;
 use crate::common::sched;
 use crate::common::ui::{self, DisplayDriver, LVGL_BUF_BYTES, SCREEN_H, SCREEN_W};
@@ -136,16 +134,13 @@ async fn main(spawner: Spawner) {
     // input and touch tasks it exists to serve.
     sched::raise_app_executor();
 
-    // SAFETY: `render_thread` never returns.
-    unsafe {
-        sched::spawn(
-            "ui-render",
-            render_thread,
-            sched::PRIO_RENDER,
-            sched::RENDER_STACK,
-            sched::RENDER_CORE,
-        )
-    };
+    sched::spawn(
+        "ui-render",
+        render_thread,
+        sched::PRIO_RENDER,
+        sched::RENDER_STACK,
+        sched::RENDER_CORE,
+    );
 
     // Park, do not run the UI here. The render entry point blocks, so awaiting
     // it on this executor would stop the input, touch and heap-stats tasks
@@ -161,7 +156,7 @@ async fn main(spawner: Spawner) {
 /// waker the embassy executor made. It keeps the combined loop (redraw inline)
 /// rather than the `run_events` + idle-hook split, because the flush here is an
 /// interrupt executor rather than this thread.
-extern "C" fn render_thread(_: *mut c_void) {
+fn render_thread() -> ! {
     let exec = make_static!(esp_rtos::embassy::Executor::new());
     exec.run(|s| s.spawn(render_task().expect("spawn render")))
 }
