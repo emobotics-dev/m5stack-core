@@ -204,20 +204,12 @@ async fn main(_spawner: Spawner) {
         AnyPin::from(p.GPIO13),
     );
 
-    // SAFETY: master and slave use each pad in opposite directions (master
-    // drives, slave listens) — the classic GPIO-matrix loopback. The extra
-    // MOSI clone is the master's own MISO, for the loopback self-check.
-    let (sclk_in, mosi_in, cs_in, mosi_back) = unsafe {
-        (
-            sclk.clone_unchecked(),
-            mosi.clone_unchecked(),
-            cs.clone_unchecked(),
-            mosi.clone_unchecked(),
-        )
-    };
+    // One split per pad: turning a copied pin into an input resets the pad and
+    // takes its output off the matrix.
+    // SAFETY: nothing else configures these pads.
+    let ((sclk_in, sclk), (mosi_in, mosi), (cs_in, cs)) =
+        unsafe { (sclk.split(), mosi.split(), cs.split()) };
 
-    // Master first, slave second: the master's output config clears the pad's
-    // input enable, so the slave has to claim the input side afterwards.
     // ESP32's SPI slave supports only modes 1 and 3; mode 1 works on both chips.
     let mut master = SpiMaster::new(
         p.SPI2,
@@ -228,7 +220,7 @@ async fn main(_spawner: Spawner) {
     .expect("SPI2 master init")
     .with_sck(sclk)
     .with_mosi(mosi)
-    .with_miso(mosi_back)
+    .with_miso(mosi_in.clone())
     .with_cs(cs);
 
     // Self-check 1: full-duplex against our own MOSI pad. If this does not

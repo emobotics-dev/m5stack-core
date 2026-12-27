@@ -322,7 +322,8 @@ async fn run_round(round: u32) {
         // references to this hardware, and nothing else touches it
         // concurrently in this single-threaded probe.
         let (sclk2, mosi2, cs2) = unsafe { (AnyPin::steal(5), AnyPin::steal(6), AnyPin::steal(7)) };
-        let miso2 = unsafe { mosi2.clone_unchecked() };
+        // One split, not a copied pin: see `probe_spi_cmd`.
+        let (miso2, mosi2) = unsafe { mosi2.split() };
         let spi2_peri = unsafe { SPI2::steal() };
         let _unused_dma_ch = unsafe { DMA_CH0::steal() }; // not used by a non-DMA transfer; steal()'d to document it's free again.
 
