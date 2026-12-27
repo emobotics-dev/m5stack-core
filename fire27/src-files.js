@@ -1,0 +1,2 @@
+createSrcSidebar('[["m5stack_core",["",[["board",[],["display.rs","fire27.rs","mod.rs","rmt.rs","spi2.rs"]],["driver",[],["aw9523b.rs","axp2101.rs","ft6336u.rs","ip5306.rs","mod.rs","pcnt.rs","pps.rs"]],["io",[],["buttons.rs","mod.rs","pmic.rs","pps.rs","pps_plan.rs","rpm.rs","serial_cmd.rs","shared_i2c.rs","touch_buttons.rs"]]],["lib.rs","mem.rs"]]]]');
+//{"start":19,"fragment_lengths":[333]}

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["RECHARGE_BELOW_MV"],"enum":["InputLimit"],"struct":["InputLimitPolicy","PowerReasons"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["HeapProfile"],"fn":["init_heap"]};

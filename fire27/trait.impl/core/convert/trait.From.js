@@ -1,0 +1,9 @@
+(function() {
+    const implementors = Object.fromEntries([["m5stack_core",[["impl From&lt;ConfigError&gt; for <a class=\"enum\" href=\"m5stack_core/board/spi2/enum.DisplayOnlyError.html\" title=\"enum m5stack_core::board::spi2::DisplayOnlyError\">DisplayOnlyError</a>",0],["impl From&lt;Error&gt; for <a class=\"enum\" href=\"m5stack_core/driver/aw9523b/enum.Aw9523bError.html\" title=\"enum m5stack_core::driver::aw9523b::Aw9523bError\">Aw9523bError</a>",0],["impl From&lt;Error&gt; for <a class=\"enum\" href=\"m5stack_core/driver/axp2101/enum.Axp2101Error.html\" title=\"enum m5stack_core::driver::axp2101::Axp2101Error\">Axp2101Error</a>",0],["impl From&lt;Error&gt; for <a class=\"enum\" href=\"m5stack_core/driver/ip5306/enum.Ip5306Error.html\" title=\"enum m5stack_core::driver::ip5306::Ip5306Error\">Ip5306Error</a>",0],["impl From&lt;Error&gt; for <a class=\"enum\" href=\"m5stack_core/driver/pps/enum.PpsError.html\" title=\"enum m5stack_core::driver::pps::PpsError\">PpsError</a>",0],["impl From&lt;InitError&lt;&lt;SpiInterface&lt;<a class=\"struct\" href=\"m5stack_core/board/spi2/struct.FairSpiDevice.html\" title=\"struct m5stack_core::board::spi2::FairSpiDevice\">FairSpiDevice</a>&lt;<a class=\"struct\" href=\"m5stack_core/board/spi2/struct.DisplaySpiDevice.html\" title=\"struct m5stack_core::board::spi2::DisplaySpiDevice\">DisplaySpiDevice</a>&lt;'static, Output&lt;'static&gt;&gt;&gt;, Output&lt;'static&gt;&gt; as Interface&gt;::Error, !&gt;&gt; for <a class=\"enum\" href=\"m5stack_core/board/spi2/enum.DisplayOnlyError.html\" title=\"enum m5stack_core::board::spi2::DisplayOnlyError\">DisplayOnlyError</a>",0]]]]);
+    if (window.register_implementors) {
+        window.register_implementors(implementors);
+    } else {
+        window.pending_implementors = implementors;
+    }
+})()
+//{"start":59,"fragment_lengths":[1578]}

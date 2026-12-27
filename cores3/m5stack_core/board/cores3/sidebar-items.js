@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["apply_pending_dc","arm_touch_wake","configure_power_path","gpio35_disable_output","power_display_reset","power_off","power_reasons","set_backlight","usb_powered"],"struct":["Board","Gpio35Dc","M5Bus","SysI2c"]};

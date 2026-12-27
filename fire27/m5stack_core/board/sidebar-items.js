@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SCREEN_H","SCREEN_W"],"fn":["init"],"mod":["display","fire27","rmt","spi2"],"struct":["SoftwareInterrupts","SystemResources","TrngResources"],"type":["PmicError"]};

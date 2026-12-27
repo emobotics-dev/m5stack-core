@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["AUX_EVERY_TICKS","PPS_MIN_GAP_MS","PPS_SLOT_MS","PPS_TICK_MS","SCHEDULE"],"enum":["Slot","Transaction"],"fn":["next_slot_start","slot_at"],"struct":["Held","Planner","PpsSetpoint"]};
