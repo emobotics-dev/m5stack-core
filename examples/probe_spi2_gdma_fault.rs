@@ -58,7 +58,7 @@ mod common;
 use crate::common::{board, shim};
 use embassy_executor::Spawner;
 use esp_hal::{
-    dma::{DmaTxBuf, aligned::DmaAlignedMut},
+    dma::{DmaDescriptor, DmaTxBuf, aligned::DmaAlignedMut},
     dma_buffers,
     gpio::AnyPin,
     peripherals::{DMA, DMA_CH0, SPI2, SYSTEM},
@@ -166,18 +166,20 @@ async fn main(_spawner: Spawner) {
     // one-shot ~3s report is easy to miss entirely. Any capture window now
     // catches a full round, and repeats also show whether recovery is
     // reliable across cycles, not just a single lucky one.
+    let (_, _, tx_buffer, tx_descriptors) = dma_buffers!(TX_LEN);
+    let (tx_buffer, tx_descriptors) = (&raw mut *tx_buffer, &raw mut *tx_descriptors);
     let mut round = 0u32;
     loop {
         round += 1;
         drain().await;
         log::info!("=== round {round} ===");
-        run_round(round).await;
+        run_round(round, tx_buffer, tx_descriptors).await;
         log::info!("=== round {round} done ===");
         embassy_time::Timer::after(embassy_time::Duration::from_secs(3)).await;
     }
 }
 
-async fn run_round(round: u32) {
+async fn run_round(round: u32, tx_buffer: *mut [u8], tx_descriptors: *mut [DmaDescriptor]) {
     // SAFETY: see the `mem::forget(p)` note in `main` — this binary is the
     // sole, exclusive owner of SPI2/DMA_CH0/GPIO5-7 for its entire run.
     let (sclk, mosi, cs) = unsafe { (AnyPin::steal(5), AnyPin::steal(6), AnyPin::steal(7)) };
@@ -196,7 +198,9 @@ async fn run_round(round: u32) {
     .with_cs(cs)
     .with_dma(dma_ch);
 
-    let (_rx_buffer, _rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(TX_LEN);
+    // SAFETY: only the last round's transfer names these. Its DMA was stopped
+    // and its handle leaked.
+    let (tx_buffer, tx_descriptors) = unsafe { (&mut *tx_buffer, &mut *tx_descriptors) };
     tx_buffer.fill(0xA5);
     let tx = DmaTxBuf::new(
         DmaAlignedMut::new(tx_descriptors).expect("dma_buffers! is DMA-aligned"),
@@ -322,7 +326,8 @@ async fn run_round(round: u32) {
         // references to this hardware, and nothing else touches it
         // concurrently in this single-threaded probe.
         let (sclk2, mosi2, cs2) = unsafe { (AnyPin::steal(5), AnyPin::steal(6), AnyPin::steal(7)) };
-        let miso2 = unsafe { mosi2.clone_unchecked() };
+        // One split, not a copied pin: see `probe_spi_cmd`.
+        let (miso2, mosi2) = unsafe { mosi2.split() };
         let spi2_peri = unsafe { SPI2::steal() };
         let _unused_dma_ch = unsafe { DMA_CH0::steal() }; // not used by a non-DMA transfer; steal()'d to document it's free again.
 

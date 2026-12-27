@@ -70,6 +70,8 @@ const DMA_CHANNEL: usize = 0;
 /// Transfer lengths to sweep. 3169 is deliberately unaligned: GDMA (unlike
 /// ESP32 PDMA) has no 4-byte RX length restriction on this chip.
 const LENGTHS: [usize; 3] = [4, 64, 3169];
+/// The longest transfer's buffer: internal DMA memory comes in whole words.
+const RX_BUFFER: usize = LENGTHS[2].next_multiple_of(4);
 /// SPI clocks to sweep, MHz.
 const CLOCKS_MHZ: [u32; 3] = [1, 8, 40];
 /// Transfers per (length, clock) combo. 9 combos x this ~= "~10^5" from the
@@ -139,9 +141,9 @@ async fn main(_spawner: Spawner) {
         AnyPin::from(p.GPIO6),
         AnyPin::from(p.GPIO7),
     );
-    // SAFETY: same self-loopback trick as spi_cmd_probe.rs — MOSI driven out,
-    // its own clone read back in as MISO. Only free M-Bus pads are touched.
-    let miso = unsafe { mosi.clone_unchecked() };
+    // One split, not a copied pin: see `probe_spi_cmd`.
+    // SAFETY: nothing else configures this pad.
+    let (miso, mosi) = unsafe { mosi.split() };
 
     let mut spi_dma = SpiMaster::new(
         p.SPI2,
@@ -159,7 +161,7 @@ async fn main(_spawner: Spawner) {
     spi_dma.set_interrupt_handler(spi2_trans_done_handler);
     spi_dma.listen(SpiInterrupt::TransferDone);
 
-    let (rx_buffer, rx_descriptors, _tx_buffer, _tx_descriptors) = dma_buffers!(3169);
+    let (rx_buffer, rx_descriptors, _tx_buffer, _tx_descriptors) = dma_buffers!(RX_BUFFER);
     let mut rx = DmaRxBuf::new(
         DmaAlignedMut::new(rx_descriptors).expect("dma_buffers! is DMA-aligned"),
         DmaAlignedMut::new(rx_buffer).expect("dma_buffers! is DMA-aligned"),
